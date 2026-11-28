@@ -7,7 +7,8 @@ What Windows does instead of the Mac's menu bar:
   ("Lyssna: Reading 2 of 5").
 - The icon is tinted white or near-black for the taskbar, which follows "Choose your default
   Windows mode" (HKCU\...\Themes\Personalize, SystemUsesLightTheme) and can differ from the apps'
-  mode. When the keyboard and mouse hooks did not start it carries a small amber dot.
+  mode. When the keyboard and mouse hooks did not start it carries a small amber dot, and while
+  a meeting records a red one (in the same corner; the recording wins).
 - Windows menus have no section header item: a header is the greyed-out row in a small
   semibold font.
 - Shortcuts are shown as text at the right of an item ("Ctrl+Alt+S").
@@ -31,12 +32,13 @@ ICON_PATH = Path(__file__).resolve().parent.parent / "ui" / "assets" / "menubar.
 ICON_SIZES = (16, 20, 24, 32)  # 100, 125, 150 and 200 percent scaling
 ICON_CROP = (2.0, 2.0, 36.0, 36.0)  # the part of menubar.png the tray icon shows
 WARNING_DOT = (255, 185, 0)  # the dot on the tray icon when the hooks did not start
+RECORDING_DOT = (255, 59, 48)  # the dot on the tray icon while a meeting records (the system red)
 TASKBAR_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 QUIT_SHORTCUT = ""  # Windows tray menus show none
 CLICK_OPENS_MENU = False  # only a right click opens a tray icon's menu by itself
 MENU_SYMBOL_POINTS = 16.0  # the menu's icons fill the 16 px icon column of a Windows menu
 
-_shown: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # tray -> (dark taskbar, warning) its icon shows
+_shown: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # tray -> (dark taskbar, warning, recording) its icon shows
 
 
 def taskbar_is_dark() -> bool:
@@ -52,9 +54,9 @@ def taskbar_is_dark() -> bool:
         return True
 
 
-def tray_pixmap(size: int, dark_taskbar: bool, warning: bool = False):
+def tray_pixmap(size: int, dark_taskbar: bool, warning: bool = False, recording: bool = False):
     """The logo `size` pixels square, white on a dark taskbar and near-black on a light one,
-    with a small amber dot in the corner when `warning`."""
+    with a small dot in the corner: red while `recording` a meeting, else amber for `warning`."""
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
@@ -71,7 +73,7 @@ def tray_pixmap(size: int, dark_taskbar: bool, warning: bool = False):
     # Tint: keep the glyph's alpha, replace its colour.
     p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
     p.fillRect(QRectF(0, 0, size, size), QColor(255, 255, 255) if dark_taskbar else QColor(0x1C, 0x1C, 0x1C))
-    if warning:
+    if warning or recording:
         d = max(4.0, size * 0.34)
         ring = max(1.0, size / 16)
         x, y = size - d, size - d
@@ -79,25 +81,26 @@ def tray_pixmap(size: int, dark_taskbar: bool, warning: bool = False):
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
         p.drawEllipse(QRectF(x - ring, y - ring, d + 2 * ring, d + 2 * ring))  # a gap around the dot
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        p.setBrush(QColor(*WARNING_DOT))
+        p.setBrush(QColor(*(RECORDING_DOT if recording else WARNING_DOT)))
         p.drawEllipse(QRectF(x, y, d, d))
     p.end()
     return QPixmap.fromImage(img)
 
 
-def tray_icon(dark_taskbar: bool, warning: bool = False):
+def tray_icon(dark_taskbar: bool, warning: bool = False, recording: bool = False):
     """The tray icon at every size Windows asks for, each drawn at that size so none is blurred."""
     from PySide6.QtGui import QIcon
 
     icon = QIcon()
     for n in ICON_SIZES:
-        icon.addPixmap(tray_pixmap(n, dark_taskbar, warning))
+        icon.addPixmap(tray_pixmap(n, dark_taskbar, warning, recording))
     return icon
 
 
-def set_icon(tray, warning: bool, force: bool = False) -> None:
-    """Tint the icon for the taskbar (and dot it for `warning`); redrawn only when either changes."""
-    want = (taskbar_is_dark(), warning)
+def set_icon(tray, warning: bool, force: bool = False, recording: bool = False) -> None:
+    """Tint the icon for the taskbar (and dot it for `warning`, or red while `recording` a
+    meeting); redrawn only when one of them changes."""
+    want = (taskbar_is_dark(), warning, recording)
     if force or _shown.get(tray) != want:
         _shown[tray] = want
         tray.setIcon(tray_icon(*want))

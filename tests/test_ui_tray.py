@@ -31,6 +31,7 @@ from lyssna.menu import (
     DICTATE_HEADER,
     LISTEN_HEADER,
     LOCAL_HEADER,
+    MEETING_HEADER,
     ONLINE_HEADER,
     MenuState,
     key_name,
@@ -42,7 +43,7 @@ from lyssna.providers import kokoro
 from lyssna.win import statusbar as win_statusbar
 
 KOKORO_ROW = f"Kokoro · {kokoro.DOWNLOAD_SIZE_TEXT} download"  # 210 MB on the Mac and on Windows
-HEADERS = {LISTEN_HEADER, DICTATE_HEADER, LOCAL_HEADER, ONLINE_HEADER}
+HEADERS = {LISTEN_HEADER, DICTATE_HEADER, MEETING_HEADER, LOCAL_HEADER, ONLINE_HEADER}
 
 
 class FakeMacStatusbar:
@@ -61,7 +62,7 @@ class FakeMacStatusbar:
         self.icons: list[bool] = []
         self.opened: list[Path] = []
 
-    def set_icon(self, tray, warning, force=False):
+    def set_icon(self, tray, warning, force=False, recording=False):
         self.icons.append(warning)
 
     def show_status(self, tray, title, tooltip):
@@ -148,6 +149,7 @@ def test_top_level_menu_when_idle(tray):
         "Paste Last Dictation", "History…",
         f"Transcription: On this {d} (Parakeet)",
         cleanup, f"Speech stays on this {d}", "---",
+        MEETING_HEADER, "Start Meeting", "Meetings…", "---",
         "Settings", "Setup…", "About Lyssna", "---",
         "Quit Lyssna",
     ]
@@ -312,7 +314,7 @@ def test_usage_line_shows_only_with_a_cost(tray):
     usage.record("cartesia", 2000, 50.0)
     tray._apply_visibility()
     r = rows(tray.menu)
-    assert r[r.index(f"Speech stays on this {host.DEVICE}") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Settings"]
+    assert r[r.index("Meetings…") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Settings"]
 
 
 def test_separators_never_double_up_lead_or_trail(tray, monkeypatch):
@@ -1093,6 +1095,119 @@ def test_windows_headers_are_dim_semibold_rows(qapp):
     a = QAction("Listen", m)
     win_statusbar.style_header(a, m)
     assert a.font().weight() > m.font().weight()
+
+
+# -- the Meeting section ----------------------------------------------------------------------
+
+
+def meeting_now(monkeypatch, **kw):
+    """Make the controller report this meeting status."""
+    from lyssna.controller import Controller
+    from lyssna.meeting.session import MeetingStatus
+
+    st = MeetingStatus(**kw)
+    monkeypatch.setattr(Controller, "meeting_status", property(lambda self: st))
+    return st
+
+
+def test_meeting_wording_rules():
+    assert rules.meeting_title("idle") == rules.meeting_title("done") == "Start Meeting"
+    assert rules.meeting_title("recording") == "Stop Meeting"
+    assert rules.meeting_can_start("idle") and rules.meeting_can_start("recording") and not rules.meeting_can_start("processing")
+    assert rules.meeting_progress(0.404) == "Writing the transcript, 40%"
+    assert rules.meeting_menubar("recording", 754) == "● 12:34" and rules.meeting_menubar("processing", 754) == ""
+    assert rules.meeting_menubar("recording", 3725) == "● 1:02:05"
+    assert rules.meeting_line("recording", 754, 0) == "Recording a meeting, 12:34"
+    assert rules.meeting_line("processing", 0, 0.4) == "Writing the transcript, 40%"
+    assert rules.meeting_line("idle", 0, 0) == ""
+    assert visibility(MenuState(meeting="processing"))["meeting_progress"]
+    assert not visibility(MenuState(meeting="recording"))["meeting_progress"]
+
+
+def test_a_recording_meeting_wins_the_menubar_title():
+    from lyssna.ui.tray import menubar_title
+
+    assert menubar_title("playing", 2, 5, dictating=True, message="Hi", meeting="● 12:34") == "● 12:34"
+    assert menubar_title("playing", 2, 5, meeting="") == "2/5"
+
+
+def test_the_meeting_rows_follow_the_meeting(tray, monkeypatch):
+    item = find(tray.menu, "Start Meeting")
+    assert item.text() == "Start Meeting\tCtrl+Alt+M" and item.isEnabled() and item.shortcut().isEmpty()
+    meeting_now(monkeypatch, state="recording", seconds=754)
+    tray._tick()
+    assert tray.item_meeting.text() == "Stop Meeting\tCtrl+Alt+M"
+    assert not tray.item_meeting_progress.isVisible()
+    meeting_now(monkeypatch, state="processing", progress=0.4)
+    tray._tick()
+    r = rows(tray.menu)
+    assert r[r.index(MEETING_HEADER):r.index(MEETING_HEADER) + 4] == [
+        MEETING_HEADER, "Start Meeting", "Writing the transcript, 40%", "Meetings…"]
+    assert not tray.item_meeting.isEnabled() and not tray.item_meeting_progress.isEnabled()
+    meeting_now(monkeypatch, state="done")
+    tray._tick()
+    assert tray.item_meeting.isEnabled() and not tray.item_meeting_progress.isVisible()
+
+
+def test_the_meeting_rows_call_the_controller_and_the_app(make_tray, monkeypatch):
+    from lyssna.controller import Controller
+
+    calls = []
+    monkeypatch.setattr(Controller, "meeting_toggle", lambda self: calls.append("toggle"))
+    tray = make_tray()
+    tray.on_meetings = lambda: calls.append("meetings")
+    tray.item_meeting.trigger()
+    find(tray.menu, "Meetings…").trigger()
+    assert calls == ["toggle", "meetings"]
+
+
+def test_the_mac_shows_the_meeting_time_beside_the_icon(make_tray, monkeypatch):
+    tray = make_tray(system="mac")
+    assert find(tray.menu, "Start Meeting").text() == "Start Meeting\tMeta+Alt+M"
+    meeting_now(monkeypatch, state="recording", seconds=754)
+    monkeypatch.setattr(type(tray.ctl.dictation), "state", property(lambda self: "recording"))
+    tray._tick()
+    assert host.statusbar.titles[-1] == "● 12:34"  # even while dictating: the others are being recorded
+
+
+def test_windows_dots_the_icon_red_and_says_it_in_the_tooltip(tray, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(win_statusbar, "set_icon", lambda t, warning, force=False, recording=False: drawn.append(recording))
+    meeting_now(monkeypatch, state="recording", seconds=754)
+    tray._tick()
+    assert drawn[-1] is True and tray.tray.toolTip() == "Lyssna: Recording a meeting, 12:34"
+    meeting_now(monkeypatch, state="processing", progress=0.4)
+    tray._tick()
+    assert drawn[-1] is False and tray.tray.toolTip() == "Lyssna: Writing the transcript, 40%"
+
+
+def test_the_recording_dot_is_red_and_wins_over_the_warning(qapp, monkeypatch):
+    from lyssna.win.statusbar import RECORDING_DOT, WARNING_DOT, tray_pixmap
+
+    def colours(pm):
+        img = pm.toImage()
+        return {QColor(img.pixel(x, y)).rgb() & 0xFFFFFF for x in range(img.width()) for y in range(img.height())
+                if QColor.fromRgba(img.pixel(x, y)).alpha() == 255}
+
+    red = (RECORDING_DOT[0] << 16) | (RECORDING_DOT[1] << 8) | RECORDING_DOT[2]
+    amber = (WARNING_DOT[0] << 16) | (WARNING_DOT[1] << 8) | WARNING_DOT[2]
+    assert red in colours(tray_pixmap(32, dark_taskbar=True, recording=True))
+    both = colours(tray_pixmap(32, dark_taskbar=False, warning=True, recording=True))
+    assert red in both and amber not in both
+
+    class FakeTray:
+        def __init__(self):
+            self.icons = []
+
+        def setIcon(self, icon):
+            self.icons.append(icon)
+
+    monkeypatch.setattr(win_statusbar, "taskbar_is_dark", lambda: True)
+    t = FakeTray()
+    win_statusbar.set_icon(t, False)
+    win_statusbar.set_icon(t, False, recording=True)
+    win_statusbar.set_icon(t, False, recording=True)
+    assert len(t.icons) == 2
 
 
 # -- opt-in manual check -------------------------------------------------------------------

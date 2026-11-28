@@ -17,6 +17,9 @@ CLEANUP_OFF = "Off"
 # Section headers: the menu's two halves, and the two kinds of engine inside each picker.
 LISTEN_HEADER = "Listen"
 DICTATE_HEADER = "Dictate"
+MEETING_HEADER = "Meeting"
+MEETINGS_TITLE = "Meetings…"
+RECORDING_MARK = "●"  # beside the menu bar icon while a meeting records, before its running time
 LOCAL_HEADER = f"On this {host.DEVICE}"
 ONLINE_HEADER = "Online, with your API key"
 _LOCAL_PREFIX = f"{LOCAL_HEADER} ("
@@ -38,6 +41,7 @@ class MenuState:
     dictation: str = "idle"     # the dictation session's state
     whats_new: bool = False     # an update's note is waiting to be opened
     support: bool = False       # the website has an address to send supporters to
+    meeting: str = "idle"       # the meeting session's state
 
 
 def visibility(s: MenuState) -> dict[str, bool]:
@@ -51,6 +55,7 @@ def visibility(s: MenuState) -> dict[str, bool]:
         "usage": bool(s.usage_line),
         "api_keys": not s.local_only,
         "remove_keys": s.stored_keys,
+        "meeting_progress": s.meeting == "processing",  # "Writing the transcript, 40%"
     }
 
 
@@ -96,6 +101,43 @@ def dictation_privacy(speech_to: str, text_to: str) -> str:
     """Where dictation sends things. Each argument is the recipient, "" for this Mac."""
     line = f"Speech is sent to {speech_to}" if speech_to else f"Speech stays on this {host.DEVICE}"
     return f"{line}, text is sent to {text_to}" if text_to else line
+
+
+def meeting_clock(seconds: float) -> str:
+    """A meeting's running time: "12:34", or "1:02:05" past the hour."""
+    s = max(0, int(seconds))
+    h, rest = divmod(s, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def meeting_title(state: str) -> str:
+    """The first row of the Meeting group: start, or stop while one records."""
+    return "Stop Meeting" if state == "recording" else "Start Meeting"
+
+
+def meeting_can_start(state: str) -> bool:
+    """Start Meeting is greyed out while a transcript is being written (one meeting at a time)."""
+    return state != "processing"
+
+
+def meeting_progress(fraction: float) -> str:
+    """The greyed-out row under Start Meeting while the transcript is being written."""
+    return f"Writing the transcript, {int(max(0.0, min(1.0, fraction)) * 100)}%"
+
+
+def meeting_menubar(state: str, seconds: float) -> str:
+    """Beside the menu bar icon while a meeting records: "● 12:34"; else nothing."""
+    return f"{RECORDING_MARK} {meeting_clock(seconds)}" if state == "recording" else ""
+
+
+def meeting_line(state: str, seconds: float, progress: float) -> str:
+    """The meeting in words, for the tooltip where nothing shows beside the icon."""
+    if state == "recording":
+        return f"Recording a meeting, {meeting_clock(seconds)}"
+    if state == "processing":
+        return meeting_progress(progress)
+    return ""
 
 
 def cleanup_title(label: str) -> str:

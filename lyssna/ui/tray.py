@@ -21,6 +21,8 @@ What differs between the systems comes from host, never from a test of the syste
   headers (native on the Mac, a dim semibold row on Windows), writes the shortcut after an
   item's tab (native ⌃⌥S on the Mac, "Ctrl+Alt+S" on Windows; never a live Qt shortcut, since
   the global key tap owns the keys) and opens the config file in a plain text editor.
+- While a meeting records the Mac shows "● 12:34" beside the icon; Windows puts a red dot on
+  the icon and says it in the tooltip ("Lyssna: Recording a meeting, 12:34").
 - A left click on the Windows tray icon opens the same menu a right click does.
 - About is one Qt dialog on both systems, with what the legacy About panel shows."""
 
@@ -37,11 +39,14 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox,
 from .. import __version__, config, host, support, whatsnew
 from ..controller import Notice
 from ..dictation import cleaners, transcribers
+from ..meeting.session import MeetingStatus
 from ..menu import (
     DICTATE_HEADER,
     KEY_MENU_LABELS,
     LISTEN_HEADER,
     LOCAL_HEADER,
+    MEETING_HEADER,
+    MEETINGS_TITLE,
     ONLINE_HEADER,
     REPO_URL,
     MenuState,
@@ -51,6 +56,11 @@ from ..menu import (
     engine_row_label,
     key_name,
     local_only_title,
+    meeting_can_start,
+    meeting_line,
+    meeting_menubar,
+    meeting_progress,
+    meeting_title,
     menubar_text_allowed,
     now_playing,
     privacy_symbol,
@@ -87,11 +97,14 @@ def warning_title() -> str:
 
 
 def menubar_title(player: str, index: int, total: int, *, dictating: bool = False, download: str = "",
-                  message: str = "", warning: bool = False) -> str:
+                  message: str = "", warning: bool = False, meeting: str = "") -> str:
     """What the legacy app shows beside the menu bar icon (_tick in lyssna/legacy/app.py):
     nothing while a dictation records or works (the pill is the indicator), else the download
     line, else a message, else "…" loading, "2/5" reading, "⏸ 2/5" paused. ⚠︎ when there is
-    nothing else to show and the permission is missing."""
+    nothing else to show and the permission is missing. A meeting recording ("● 12:34") wins
+    over all of it: the user must always see that the others are being recorded."""
+    if meeting:
+        return meeting
     if dictating:
         return ""
     if download:
@@ -242,7 +255,9 @@ class Tray:
           Speed >, [Voice >], Voice Provider >, where the text goes
         Dictate (a section header)
           Start Dictation, Paste Last Dictation, History..., Transcription >, Cleanup >,
-          where speech goes]
+          where speech goes
+        Meeting (a section header)
+          Start Meeting / Stop Meeting, [Writing the transcript, 40%], Meetings...
         [What's New in 0.3.0...], [usage this month], Settings >, Setup..., About Lyssna,
         [Support Lyssna]
         Quit Lyssna (⌘Q on the Mac)
@@ -262,6 +277,7 @@ class Tray:
         self.on_setup: Callable[[str | None], None] = lambda engine: None  # opens the setup window; set by the app
         self.on_setup_dictation: Callable[[str], None] = lambda engine: None  # ...at its dictation keys
         self.on_history: Callable[[], None] = lambda: None
+        self.on_meetings: Callable[[], None] = lambda: None  # opens the Meetings window; set by the app
         self.on_auto_hide: Callable[[bool], None] = lambda on: None
         self.on_wave: Callable[[bool], None] = lambda on: None
         self.on_whats_new: Callable[[], None] = lambda: None
@@ -312,6 +328,9 @@ class Tray:
         m.addSeparator()
         self.header_dictate = self._header(m, DICTATE_HEADER)
         self._build_dictation(m)
+        m.addSeparator()
+        self.header_meeting = self._header(m, MEETING_HEADER)
+        self._build_meeting(m)
         m.addSeparator()
         self._build_app(m)
         m.addSeparator()
@@ -398,6 +417,33 @@ class Tray:
                                                     lambda cls: not cls.sends_text_off_device, self._set_cleaner))
         self.item_dictation_privacy = self._action(m, self.ctl.dictation_privacy_note())
 
+    def _build_meeting(self, m: QMenu) -> None:
+        self.item_meeting = self._action(m, meeting_title("idle"), self.ctl.meeting_toggle, "meeting")
+        self.item_meeting_progress = self._action(m, meeting_progress(0.0))
+        self.item_meetings = self._action(m, MEETINGS_TITLE, lambda: self.on_meetings())
+
+    def _meeting_text(self, state: str) -> str:
+        """The Start / Stop Meeting row's full text, with the hotkey after the tab."""
+        spec = str(self.hk.get("meeting", ""))
+        keys = self.key_text(spec) if spec else ""
+        title = meeting_title(state)
+        return f"{title}\t{keys}" if keys else title
+
+    def _refresh_meeting(self) -> None:
+        """The Meeting rows: the title flips while recording, Start is greyed out while the
+        transcript is written, and the progress row shows only then."""
+        st = self.ctl.meeting_status
+        text = self._meeting_text(st.state)
+        if self.item_meeting.text() != text:
+            self.item_meeting.setText(text)
+        enabled = meeting_can_start(st.state)
+        if self.item_meeting.isEnabled() != enabled:
+            self.item_meeting.setEnabled(enabled)
+        if st.state == "processing":
+            line = meeting_progress(st.progress)
+            if self.item_meeting_progress.text() != line:
+                self.item_meeting_progress.setText(line)
+
     def _add_engines(self, menu: QMenu, registry: dict, runs_here: Callable[[type], bool],
                      choose: Callable[[str], None]) -> dict[str, QAction]:
         """Fill an engine picker: the engines on this computer under one header, the online
@@ -479,8 +525,10 @@ class Tray:
 
     def _update_icon(self, force: bool = False) -> None:
         """The icon: a template image on the Mac, re-tinted on Windows when the taskbar's mode
-        changes or the warning comes on (host.statusbar decides, and redraws only on a change)."""
-        host.statusbar.set_icon(self.tray, self.warning, force)
+        changes, the warning comes on or a meeting records (host.statusbar decides, and redraws
+        only on a change)."""
+        recording = self.ctl.meeting_status.state == "recording"
+        host.statusbar.set_icon(self.tray, self.warning, force, recording=recording)
 
     def _mark_headers(self) -> None:
         host.statusbar.mark_headers(self.tray, self._header_titles)
@@ -654,6 +702,7 @@ class Tray:
         """Bring every checkmark, title and optional row in line with the controller."""
         self._refresh_speed()
         self._refresh_dictation()
+        self._refresh_meeting()
         self._refresh_providers()
         self._refresh_engine_headers()
         self._refresh_voices()
@@ -760,12 +809,12 @@ class Tray:
         state = MenuState(player=self.ctl.status.state, downloading=self._downloading, message=self.ctl.message,
                           has_voices=bool(self.ctl.voices()), usage_line=usage_line, local_only=self.ctl.local_only(),
                           dictation=self.ctl.dictation.state, whats_new=self.whats_new_pending,
-                          support=support.enabled())
+                          support=support.enabled(), meeting=self.ctl.meeting_status.state)
         shown = visibility(state)
         for item, key in ((self.item_now, "now_playing"), *((t, "transport") for t in self.transport_items),
                           (self.voice_menu.menuAction(), "voice"), (self.item_usage, "usage"),
                           (self.key_menu.menuAction(), "api_keys"), (self.item_whats_new, "whats_new"),
-                          (self.item_support, "support")):
+                          (self.item_support, "support"), (self.item_meeting_progress, "meeting_progress")):
             if item.isVisible() != shown[key]:
                 item.setVisible(shown[key])
         if self.item_warning.isVisible() != self.warning:
@@ -784,10 +833,16 @@ class Tray:
         dictating = not menubar_text_allowed(MenuState(dictation=self.ctl.dictation.state))
         if self.item_dictate.text() != self._dictate_title():
             self.item_dictate.setText(self._dictate_title())
+        self._refresh_meeting()
+        meeting = self.ctl.meeting_status
         line = download_line(what, download) if download is not None else ""
         self.title = menubar_title(st.state, st.index, st.total, dictating=dictating, download=line,
-                                   message=self.ctl.message, warning=self.warning)
-        if dictating:  # the pill is the indicator
+                                   message=self.ctl.message, warning=self.warning,
+                                   meeting=meeting_menubar(meeting.state, meeting.seconds))
+        meeting_words = meeting_line(meeting.state, meeting.seconds, meeting.progress)
+        if meeting_words:  # the tooltip says what the Mac shows beside the icon, and the progress
+            self.line = meeting_words
+        elif dictating:  # the pill is the indicator
             self.line = ""
         elif line:  # a reading asked for meanwhile starts once this finishes
             self.line = line
@@ -841,6 +896,7 @@ class _PreviewController:
         self.status = state.get("status", Status())
         self.message = ""
         self.dictation = SimpleNamespace(state="idle")
+        self.meeting_status = state.get("meeting", MeetingStatus())
         self.selection_button_enabled = True
         self.auto_hide_enabled = True
         self.wave_enabled = True
@@ -912,7 +968,7 @@ class _PreviewController:
 
     def __getattr__(self, name):  # every action: does nothing in a preview
         if name.startswith(("set_", "speak_", "toggle_", "dictation_", "remove_", "notify", "toast", "stop", "next", "prev",
-                            "faster", "slower", "paste_")):
+                            "faster", "slower", "paste_", "meeting_")):
             return lambda *args, **kwargs: None
         raise AttributeError(name)
 
@@ -1040,10 +1096,12 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
 
 
 def _preview_icons() -> QWidget:
-    """The Windows tray icon at 16, 24 and 32 px on a dark and a light taskbar, with and without the dot."""
+    """The Windows tray icon at 16, 24 and 32 px on a dark and a light taskbar: plain, with the
+    warning dot, and with the red dot of a meeting recording."""
     from ..win.statusbar import tray_pixmap
 
     sizes = (16, 24, 32)
+    variants = ((False, False), (True, False), (False, True))  # (warning, recording)
 
     class Icons(QWidget):
         def paintEvent(self, ev) -> None:
@@ -1053,10 +1111,10 @@ def _preview_icons() -> QWidget:
                 y = row * 56
                 p.fillRect(QRectF(0, y, self.width(), 56), QColor(0x20, 0x20, 0x20) if dark else QColor(0xEE, 0xEE, 0xEE))
                 x = 16.0
-                for warning in (False, True):
+                for warning, recording in variants:
                     for n in sizes:
                         dpr = p.device().devicePixelRatioF()
-                        pm = tray_pixmap(round(n * dpr), dark, warning)
+                        pm = tray_pixmap(round(n * dpr), dark, warning, recording)
                         pm.setDevicePixelRatio(dpr)
                         p.drawPixmap(round(x), round(y + (56 - n) / 2), pm)
                         x += n + 18
@@ -1064,7 +1122,7 @@ def _preview_icons() -> QWidget:
             p.end()
 
     w = Icons()
-    w.setFixedSize(16 + 2 * (sum(sizes) + 18 * len(sizes)) + 36, 112)
+    w.setFixedSize(16 + len(variants) * (sum(sizes) + 18 * len(sizes) + 18), 112)
     return w
 
 
@@ -1090,6 +1148,10 @@ PREVIEWS = {
     "tray.menu.managed": lambda: _preview_tray("settings", managed=True),
     "tray.menu.warning.mac": lambda: _preview_tray(style="mac", warning=True, whats_new=True, support=True),
     "tray.menu.warning.windows": lambda: _preview_tray(style="windows", warning=True, whats_new=True, support=True),
+    "tray.menu.meeting.mac": lambda: _preview_tray(style="mac", meeting=MeetingStatus(state="recording", seconds=754.0)),
+    "tray.menu.meeting.windows": lambda: _preview_tray(style="windows", meeting=MeetingStatus(state="recording", seconds=754.0)),
+    "tray.menu.meeting.processing": lambda: _preview_tray(meeting=MeetingStatus(state="processing", seconds=2040.0,
+                                                                                progress=0.4)),
     "tray.icons": _preview_icons,
     "tray.about": _preview_about,
 }

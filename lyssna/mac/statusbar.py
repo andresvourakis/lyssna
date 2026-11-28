@@ -132,9 +132,10 @@ def _legacy_image(st: _Item):
     return st.image
 
 
-def set_icon(tray, warning: bool, force: bool = False) -> None:
+def set_icon(tray, warning: bool, force: bool = False, recording: bool = False) -> None:
     """The logo as a template image, which the menu bar draws black or white itself. `warning`
-    changes nothing here: the Mac marks it with ⚠︎ beside the icon (see show_status)."""
+    and `recording` change nothing here: the Mac marks them beside the icon instead, with ⚠︎ and
+    with "● 12:34" (see show_status)."""
     st = _state(tray)
     if st.icon_set:
         return
