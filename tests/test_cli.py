@@ -56,6 +56,9 @@ def test_simple_commands_go_to_the_app(sent, cmd):
     (["seek", "0.5"], {"cmd": "seek_to", "value": 0.5}),
     (["button"], {"cmd": "button", "value": "toggle"}),
     (["button", "off"], {"cmd": "button", "value": "off"}),
+    (["meeting"], {"cmd": "meeting", "value": "status"}),
+    (["meeting", "start"], {"cmd": "meeting", "value": "start"}),
+    (["meeting", "stop"], {"cmd": "meeting", "value": "stop"}),
 ])
 def test_commands_with_values(sent, argv, req):
     assert cli.main(argv) == 0
@@ -126,3 +129,16 @@ def test_provider_help_lists_every_engine(capsys):
         cli.main(["--help"])
     help_text = " ".join(capsys.readouterr().out.split())
     assert ", ".join(REGISTRY) in help_text
+
+
+def test_meeting_status_is_printed(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_setup_logging", lambda verbose: None)
+    reply = {"ok": True, "status": {"meeting": {"state": "recording", "seconds": 754.0, "progress": 0.0}}}
+    monkeypatch.setattr(cli.host.ipc, "send", lambda req, timeout=5.0: reply)
+    assert cli.main(["meeting"]) == 0
+    assert capsys.readouterr().out.strip() == "recording 12:34"
+    reply["status"]["meeting"] = {"state": "processing", "seconds": 60.0, "progress": 0.4}
+    assert cli.main(["meeting", "status"]) == 0
+    assert capsys.readouterr().out.strip() == "processing 40%"
+    monkeypatch.setattr(cli.host.ipc, "send", lambda req, timeout=5.0: None)
+    assert cli.main(["meeting", "start"]) == 1

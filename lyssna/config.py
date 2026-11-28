@@ -37,6 +37,7 @@ DEFAULTS: dict = {
         "slower": "ctrl+alt+-",
         "button": "ctrl+alt+b",
         "paste_last": "ctrl+alt+v",
+        "meeting": "ctrl+alt+m",
     },
     "ui": {"selection_button": True, "mini_player": True, "button_timeout": 4.0,
            "player_dock": "", "player_x": -1.0, "player_y": -1.0,
@@ -56,6 +57,7 @@ DEFAULTS: dict = {
                   # the dictation keys read host.DICTATION_DOUBLE_TAP_DEFAULT when it is missing.
                   **({"double_tap": True} if host.DICTATION_DOUBLE_TAP_DEFAULT else {})},
     "parakeet": {"model": "v2"},
+    "meeting": {"keep_audio": False, "silence_minutes": 10, "max_hours": 3},
 }
 
 TEMPLATE = """# Lyssna configuration. Restart the app after editing hotkeys; everything else is read on the fly.
@@ -92,6 +94,7 @@ faster = "ctrl+alt+="
 slower = "ctrl+alt+-"
 button = "ctrl+alt+b"      # toggle the play button that appears after selecting text
 paste_last = "ctrl+alt+v"  # paste your last dictation again (if it failed, retry it and paste)
+meeting = "ctrl+alt+m"     # start or stop recording a meeting
 
 [ui]
 selection_button = true    # show a play button next to the cursor after you select text
@@ -171,6 +174,13 @@ voice = ""                       # empty = best installed system voice (Premium 
 
 [parakeet]
 model = "v2"                     # v2 (English) or v3 (also Spanish, Swedish and other European languages)
+
+[meeting]
+# Meeting notes record the microphone and the computer's sound, and make the transcript on this
+# Mac. Nothing is sent anywhere.
+keep_audio = false               # true = keep the recording after the transcript is made
+silence_minutes = 10             # stop by itself after this many minutes with nobody talking. 0 = never
+max_hours = 3                    # stop by itself after this many hours
 """
 
 if host.IS_WINDOWS:  # the same file, with the Windows places and without the Mac's own voice
@@ -199,6 +209,7 @@ if host.IS_WINDOWS:  # the same file, with the Windows places and without the Ma
         ('# interface = "legacy"     # temporary: go back to the original menu bar and windows on this Mac if the new ones misbehave\n',
          ""),
         ("parakeet runs on this Mac", "parakeet runs on this PC"),
+        ("and make the transcript on this\n# Mac. Nothing", "and make the transcript on this\n# PC. Nothing"),
         ("s1-mini runs on this Mac", "s1-mini runs on this PC"),
         ("(S1-mini by Superwhisper, about 460 MB, Apple silicon only)", "(S1-mini by Superwhisper, about 460 MB)"),
         ("""# API keys: add them from the menu bar (Setup… or Settings > API Keys). They are stored in your macOS

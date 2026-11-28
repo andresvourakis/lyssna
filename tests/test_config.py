@@ -135,3 +135,11 @@ def test_dictation_key_defaults_come_from_host_and_the_mac_keeps_fn():
         template = tomllib.loads(config.TEMPLATE)["dictation"]
         assert template["hotkey"] == "fn" and "double_tap" not in template
         assert 'hotkey = "fn"              # hold to dictate: fn | right_option | right_command | right_control\n' in config.TEMPLATE
+
+
+def test_meeting_defaults_and_template():
+    template = tomllib.loads(config.TEMPLATE)
+    assert config.DEFAULTS["meeting"] == template["meeting"] == {"keep_audio": False, "silence_minutes": 10, "max_hours": 3}
+    hotkeys = {k: v for k, v in config.DEFAULTS["hotkeys"].items()}
+    assert hotkeys["meeting"] == template["hotkeys"]["meeting"] == "ctrl+alt+m"
+    assert len(set(hotkeys.values())) == len(hotkeys)  # no two actions on one key

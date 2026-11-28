@@ -3,6 +3,8 @@ once, so the menu bar, hotkeys, floating UI, and the CLI socket all drive the sa
 
 Reading and dictation exclude each other: starting a dictation pauses a reading (it stays
 paused afterwards), and while a dictation records or works the read actions only say so.
+A meeting being recorded excludes neither: dictation opens a microphone reader of its own next
+to the meeting's (the Mac gives each its own copy of the sound), and reading aloud goes on.
 
 Observers get a fresh Status (or DictationStatus, or Notice) on every change, on whatever
 thread produced it; UI observers must hop to the main thread themselves.
@@ -29,6 +31,7 @@ from .dictation import models as dictation_models
 from .dictation.session import DictationSession
 from .dictation.types import DictationResult, DictationStatus
 from .host import capture  # lyssna.mac.capture on the Mac, lyssna.win.capture on Windows
+from .meeting.session import MeetingSession, MeetingStatus
 from .menu import dictation_privacy
 from .player import Reader, Status
 from .providers import REGISTRY, allowed, effective_provider, get_provider, kokoro, local_fallback
@@ -59,6 +62,22 @@ RETRY_BUSY = "Can't retry while dictating."
 RECORDING_GONE = "This recording is no longer available."
 NOTHING_TO_PASTE = "Nothing to paste yet."
 MEMORY_PREFIX = "memory-"  # a failed recording kept in memory only (history off) has an id starting so
+
+# Meetings. The consent reminder window shows the first time ever a meeting starts; after that,
+# starting says MEETING_TOLD in a toast that can copy MEETING_CHAT_MESSAGE.
+MEETING_CONSENT_MARKER = "meeting-consent-seen"  # in STATE_DIR, like the `welcomed` marker
+MEETING_CHAT_MESSAGE = "I'm recording this meeting with Lyssna to take notes. Is that OK with everyone?"
+MEETING_TOLD = "Recording. Tell the others."
+COPY_MESSAGE = "Copy Message"
+MESSAGE_COPIED = "Copied. Paste it in the call's chat."
+MEETING_ASK_MIC = "Allow microphone access to record the meeting"
+MEETING_BUSY = "Wait until the transcript is written"
+MEETING_NO_ENGINE = "Meetings can't run in this install"
+MEETING_MODELS_PROGRESS = "Getting the meeting models ready, {pct}%"
+MEETING_MODELS_READY = "The meeting models are ready."
+MEETING_MODELS_FAILED = "The meeting models did not download. Try again."
+START_MEETING = "Start Meeting"
+MEETING_KEY = "meeting"  # the toasts about starting a meeting replace each other in place
 
 
 @dataclass(frozen=True)
@@ -111,6 +130,14 @@ class Controller:
         self._held: tuple[str, object, float] | None = None  # history off: (id, samples, monotonic deadline)
         self._last: tuple[str, str] | None = None  # the latest dictation this run: ("text", text) or ("failed", id)
         self.dictation = self._make_dictation()
+        # Meetings. The app sets on_meeting_consent (show the reminder window, then call the
+        # function it gets) and copy_text (put text on the clipboard).
+        self.on_meeting_consent: Callable[[Callable[[], bool]], None] | None = None
+        self.copy_text: Callable[[str], None] | None = None
+        self._meeting_lock = threading.Lock()
+        self._watching_meeting_models = False
+        self._meeting_told: set[tuple[int, str]] = set()  # (session, message) already said in a toast
+        self.meeting = self._make_meeting()
         keystore.subscribe(self._keys_read)
         keystore.load(key_sections(), first=self._move_keys_to_keychain)
         self._check_provider()  # at once when the answer is known already (no key needed, or cached)
@@ -192,6 +219,7 @@ class Controller:
         d["voice"] = self.current_voice()
         d["voice_download"] = self.voice_download_progress()
         d["dictation"] = self.dictation_status.as_dict()
+        d["meeting"] = self.meeting_status.as_dict()
         return d
 
     # -- config ------------------------------------------------------------------
@@ -587,6 +615,9 @@ class Controller:
         self.set_speed(self.reader.speed - SPEED_STEP)
 
     def shutdown(self) -> None:
+        # First, so nothing below can keep it from happening: a meeting recording is closed and
+        # kept, and its transcript is made at the next launch.
+        self.meeting.shutdown()
         self.reader.stop()
         kokoro.DOWNLOAD.cancel()  # the partial file stays; the next attempt resumes it
         kokoro.UPGRADE.cancel()
@@ -970,6 +1001,248 @@ class Controller:
         if term and term.casefold() not in known:
             self.toast(Notice(f"Learned: {term}", "Undo", lambda: vocabulary.remove(term)))
 
+    # -- meetings ----------------------------------------------------------------------
+
+    def _make_meeting(self, store=None, capture_factory=None, processor=None, **options) -> MeetingSession:
+        """The meeting session with the shared meetings store, the real microphone and computer
+        sound, and the transcript made with the configured speech model; tests pass fakes for any
+        of them (and the session's own options)."""
+        if store is None:
+            from .meeting import store as meeting_store
+
+            store = meeting_store.shared()
+        session = MeetingSession(store, capture_factory or self._meeting_capture, processor or self._meeting_processor,
+                                 keep_audio=self._keep_meeting_audio, **options)
+        session.subscribe(self._meeting_changed)
+        return session
+
+    def _meeting_section(self) -> dict:
+        section = self.cfg.get("meeting", {})
+        return section if isinstance(section, dict) else {}
+
+    def _keep_meeting_audio(self) -> bool:
+        return bool(self._meeting_section().get("keep_audio", False))
+
+    def _meeting_limits(self) -> tuple[float, float]:
+        """(silence seconds, longest seconds) from [meeting]; a value that is not a number falls
+        back to the default, and silence_minutes = 0 means never."""
+        defaults = config.DEFAULTS["meeting"]
+        section = self._meeting_section()
+
+        def number(key: str) -> float:
+            try:
+                return float(section.get(key, defaults[key]))
+            except (TypeError, ValueError):
+                return float(defaults[key])
+
+        minutes, hours = number("silence_minutes"), number("max_hours")
+        silence = minutes * 60.0 if minutes > 0 else float("inf")
+        longest = hours * 3600.0 if hours > 0 else float(defaults["max_hours"]) * 3600.0
+        return silence, longest
+
+    def _meeting_capture(self, folder, on_lost=None, on_silence=None, on_limit=None):
+        """The meeting's two tracks: the microphone (a reader of its own, next to dictation's)
+        and, where this computer can record it, the computer's sound."""
+        from .meeting.capture import MeetingCapture
+
+        microphone = host.require("mic").EngineInput()
+        sysaudio = host.sysaudio
+        computer_sound = sysaudio.EngineInput() if sysaudio is not None and sysaudio.AVAILABLE else None
+        silence, longest = self._meeting_limits()
+        return MeetingCapture(folder, microphone, computer_sound, on_lost=on_lost, on_silence=on_silence,
+                              on_limit=on_limit, silence_seconds=silence, max_seconds=longest)
+
+    def _meeting_processor(self, folder, progress, cancel) -> list[dict]:
+        """The transcript, with the Parakeet version dictation's language asks for."""
+        from .meeting import process
+
+        return process.process(folder, model=self._meeting_speech_model(), progress=progress, cancel=cancel)
+
+    def _meeting_speech_model(self):
+        """The speech model a meeting's transcript uses: dictation's Parakeet for its language."""
+        return transcribers.get_transcriber(transcribers.LOCAL, self.cfg).model()
+
+    def meeting_models(self) -> list | None:
+        """Every model a meeting's transcript needs (the speech model and the two speaker
+        models), or None when meetings cannot run in this install."""
+        if not transcribers.REGISTRY[transcribers.LOCAL].can_run():
+            return None
+        return [self._meeting_speech_model(), dictation_models.SPEAKER_SEGMENTATION, dictation_models.SPEAKER_EMBEDDING]
+
+    @property
+    def meeting_status(self) -> MeetingStatus:
+        return self.meeting.status
+
+    def subscribe_meeting(self, fn: Callable[[MeetingStatus], None]) -> None:
+        """fn(MeetingStatus) on every change, on whatever thread made it."""
+        self.meeting.subscribe(fn)
+
+    def meeting_start(self, title: str = "") -> bool:
+        """Start recording a meeting. First use asks for the microphone and downloads the
+        models (each said in a toast); the first meeting ever shows the consent reminder
+        (on_meeting_consent), which starts it. True when the recording started now. Called
+        inline from the keyboard tap: stays quick."""
+        state = self.meeting.state
+        if state == "recording":
+            return False
+        if state == "processing":
+            self.toast(Notice(MEETING_BUSY, seconds=3.0))
+            return False
+        if not self._ready_to_meet():
+            return False
+        if not self._meeting_consent_seen() and self.on_meeting_consent is not None:
+            self.on_meeting_consent(lambda: self._begin_meeting(title, first=True))
+            return False
+        return self._begin_meeting(title)
+
+    def _begin_meeting(self, title: str = "", first: bool = False) -> bool:
+        """Start the recording. The first time (the reminder was just shown) it is remembered;
+        later the toast says to tell the others."""
+        if first:
+            self._mark_meeting_consent_seen()
+        if not self.meeting.start(title):
+            return False
+        log.info("meeting recording started")
+        if not first:
+            self.toast(Notice(MEETING_TOLD, COPY_MESSAGE, self.copy_chat_message, seconds=6.0, key=MEETING_KEY))
+        return True
+
+    def meeting_stop(self) -> bool:
+        """Finish recording; the transcript is made next. False when nothing records."""
+        return self.meeting.stop()
+
+    def meeting_toggle(self) -> None:
+        """The meeting hotkey and the menu row: stop the meeting recording, else start one."""
+        if self.meeting.state == "recording":
+            self.meeting_stop()
+        else:
+            self.meeting_start()
+
+    def meeting_cancel(self) -> bool:
+        """While recording: drop the meeting and its audio. While its transcript is made: stop
+        that, keeping the audio."""
+        return self.meeting.cancel()
+
+    def resume_meetings(self) -> None:
+        """At launch: make the transcripts of meetings the last run left unfinished, on a thread
+        (reading the store waits on the disk)."""
+        threading.Thread(target=self.meeting.resume_unfinished, daemon=True, name="lyssna-meeting-resume").start()
+
+    def copy_chat_message(self) -> None:
+        """Put the sentence for the call's chat on the clipboard (the app's copy_text)."""
+        if self.copy_text is None:
+            return
+        try:
+            self.copy_text(MEETING_CHAT_MESSAGE)
+        except Exception:
+            log.exception("copying the chat message failed")
+            return
+        self.toast(Notice(MESSAGE_COPIED, seconds=3.0, key=MEETING_KEY))
+
+    def computer_sound_status(self) -> str:
+        """"granted", "denied", "undetermined" (best effort, see host.sysaudio) or
+        "unavailable" where this computer cannot record its sound."""
+        sysaudio = host.sysaudio
+        if sysaudio is None:
+            return "unavailable"
+        try:
+            return sysaudio.status()
+        except Exception:
+            log.debug("the computer sound permission could not be read", exc_info=True)
+            return "unavailable"
+
+    def request_computer_sound(self) -> None:
+        """Make the system ask for recording the computer's sound (it asks only the first time)."""
+        sysaudio = host.sysaudio
+        if sysaudio is not None:
+            sysaudio.request(lambda granted: log.info("computer sound access %s", "granted" if granted else "not granted yet"))
+
+    def _meeting_consent_seen(self) -> bool:
+        return (config.STATE_DIR / MEETING_CONSENT_MARKER).exists()
+
+    def _mark_meeting_consent_seen(self) -> None:
+        try:
+            (config.STATE_DIR / MEETING_CONSENT_MARKER).write_text("")
+        except OSError:
+            log.warning("could not remember that the meeting reminder was shown")
+
+    def _ready_to_meet(self) -> bool:
+        """First use: microphone access, then the models a transcript needs. Each missing piece
+        is asked for (or downloaded) and explained in a toast; the meeting waits until all is there."""
+        mic = self.dictation.mic_status()
+        if mic == "undetermined":
+            self.dictation.request_mic(self._mic_answered)
+            self.toast(Notice(MEETING_ASK_MIC))
+            return False
+        if mic != "granted":
+            self.toast(Notice(NO_MIC, OPEN_SETTINGS, lambda: open_url(MIC_SETTINGS_URL), seconds=8.0))
+            return False
+        needed = self.meeting_models()
+        if needed is None:
+            self.toast(Notice(MEETING_NO_ENGINE))
+            return False
+        missing = [model for model in needed if not model.present()]
+        if missing:
+            self._get_meeting_models(missing)
+            return False
+        return True
+
+    @staticmethod
+    def _models_progress(models: list) -> float | None:
+        """Fraction (0..1) of these models downloaded while any of them downloads, else None."""
+        active = [m.download() for m in models if m.download().active()]
+        if not active:
+            return None
+        total = sum(d.total_bytes for d in active)
+        return min(1.0, sum(d.done_bytes for d in active) / total) if total else 0.0
+
+    def _get_meeting_models(self, missing: list) -> None:
+        """Download what a meeting needs, with progress in a toast, then offer to start."""
+        for model in missing:
+            model.download().start()
+        self.toast(Notice(MEETING_MODELS_PROGRESS.format(pct=int((self._models_progress(missing) or 0.0) * 100)),
+                          seconds=3.0, key=MEETING_KEY))
+        with self._meeting_lock:
+            if self._watching_meeting_models:
+                return
+            self._watching_meeting_models = True
+        threading.Thread(target=self._watch_meeting_models, args=(missing,), daemon=True,
+                         name="lyssna-meeting-models").start()
+
+    def _watch_meeting_models(self, missing: list, poll: float = 1.0) -> None:
+        try:
+            while (progress := self._models_progress(missing)) is not None:
+                self.toast(Notice(MEETING_MODELS_PROGRESS.format(pct=int(progress * 100)), seconds=3.0, key=MEETING_KEY))
+                time.sleep(poll)
+        finally:
+            with self._meeting_lock:
+                self._watching_meeting_models = False
+        if all(model.present() for model in missing):
+            # Never started by itself: recording others must be the user's own act, at that moment.
+            self.toast(Notice(MEETING_MODELS_READY, START_MEETING, self.meeting_start, seconds=10.0, key=MEETING_KEY))
+            return
+        errors = [model.download().error for model in missing if model.download().error]
+        self.toast(Notice(errors[0] if errors else MEETING_MODELS_FAILED, key=MEETING_KEY, seconds=8.0))
+
+    def _meeting_changed(self, st: MeetingStatus) -> None:
+        """Say once, in a toast, why a recording stopped by itself, and that the computer's sound
+        is not being heard (with the way to allow it)."""
+        from .meeting.session import SOUND_LOST
+
+        if not st.message or st.state not in ("recording", "processing"):
+            return
+        seen = (st.session, st.message)
+        with self._meeting_lock:
+            if seen in self._meeting_told:
+                return
+            self._meeting_told.add(seen)
+        if st.message == SOUND_LOST:
+            url = host.SYSAUDIO_SETTINGS_URL
+            action = (OPEN_SETTINGS, lambda: open_url(url)) if url else ("", None)
+            self.toast(Notice(st.message, action[0], action[1], seconds=10.0))
+        else:
+            self.toast(Notice(st.message, seconds=8.0))
+
     # -- CLI socket ----------------------------------------------------------------
 
     def dispatch(self, req: dict) -> dict:
@@ -983,6 +1256,8 @@ class Controller:
             return {"ok": ok, "status": self.status_dict()}
         if cmd == "dictate":
             return self._dictate_cmd(str(req.get("value", "")).lower())
+        if cmd == "meeting":
+            return self._meeting_cmd(str(req.get("value", "status")).lower())
         if cmd == "speed":
             self.set_speed(float(req.get("value", 1.0)))
         elif cmd == "seek":
@@ -1017,4 +1292,19 @@ class Controller:
             self.dictation_cancel()
         else:
             return {"ok": False, "error": "use: dictate start | stop | cancel"}
+        return {"ok": ok, "status": self.status_dict()}
+
+    def _meeting_cmd(self, action: str) -> dict:
+        """`meeting start` records (the first time the reminder window shows first), `stop`
+        finishes and makes the transcript, `cancel` drops the recording, `status` only reports."""
+        if action == "start":
+            ok = self.meeting_start()
+        elif action == "stop":
+            ok = self.meeting_stop()
+        elif action == "cancel":
+            ok = self.meeting_cancel()
+        elif action == "status":
+            ok = True
+        else:
+            return {"ok": False, "error": "use: meeting start | stop | cancel | status"}
         return {"ok": ok, "status": self.status_dict()}

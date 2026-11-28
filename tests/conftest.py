@@ -221,6 +221,18 @@ def offline_meeting(isolated_paths, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_computer_sound_check(request, monkeypatch):
+    """Outside the computer sound's own tests, the Mac's permission for it is never read from the
+    system: TCC's preflight is left unloaded, so status() answers from this process alone
+    ("undetermined") and a window showing it looks the same on every computer."""
+    from lyssna.mac import sysaudio
+
+    if request.node.module.__name__.endswith("test_mac_sysaudio"):
+        return
+    monkeypatch.setattr(sysaudio, "_tcc", {})
+
+
+@pytest.fixture(autouse=True)
 def no_browser(monkeypatch):
     """Support links are off (no website address) and nothing can open a page in the browser."""
 
@@ -236,7 +248,7 @@ def no_browser(monkeypatch):
 def no_leftovers(monkeypatch):
     """Each test ends what it started, so nothing from it runs during a later test against that
     test's state, or touches a window or widget after the test let go of it: every Controller is
-    shut down and every dictation session's worker ends; threading.Timers started during the
+    shut down and every dictation and meeting session's worker ends; threading.Timers started during the
     test (the Qt and AppKit later() timers, the controller's message timers) are cancelled; calls
     queued for the Qt main thread and not run are dropped; and the test's garbage is collected
     here, on the main thread. Left to chance, Python's cycle collector frees those objects on
@@ -244,11 +256,12 @@ def no_leftovers(monkeypatch):
     freed off the main thread."""
     from lyssna.controller import Controller
     from lyssna.dictation.session import DictationSession
+    from lyssna.meeting.session import MeetingSession
 
     before = set(threading.enumerate())
     controllers: list = []
     sessions: list = []
-    controller_init, session_init = Controller.__init__, DictationSession.__init__
+    controller_init, session_init, meeting_init = Controller.__init__, DictationSession.__init__, MeetingSession.__init__
 
     def track_controller(self, *args, **kwargs):
         controllers.append(self)
@@ -258,8 +271,13 @@ def no_leftovers(monkeypatch):
         sessions.append(self)
         session_init(self, *args, **kwargs)
 
+    def track_meeting(self, *args, **kwargs):
+        sessions.append(self)
+        meeting_init(self, *args, **kwargs)
+
     monkeypatch.setattr(Controller, "__init__", track_controller)
     monkeypatch.setattr(DictationSession, "__init__", track_session)
+    monkeypatch.setattr(MeetingSession, "__init__", track_meeting)
     yield
     for ctl in controllers:
         if hasattr(ctl, "dictation"):  # built all the way
@@ -271,7 +289,7 @@ def no_leftovers(monkeypatch):
         if isinstance(t, threading.Timer):
             t.cancel()
     for t in set(threading.enumerate()) - before:
-        if isinstance(t, threading.Timer) or t.name == "lyssna-dictation":
+        if isinstance(t, threading.Timer) or t.name in ("lyssna-dictation", "lyssna-meeting"):
             t.join(2)
     mainthread = sys.modules.get("lyssna.ui.mainthread")
     if mainthread is not None:

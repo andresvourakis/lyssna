@@ -13,6 +13,7 @@
   lyssna dictate --file clip.wav [--transcriber X] [--cleaner Y] [--no-cleanup] [--json]
                                dictate from a 16 kHz mono WAV file instead of the microphone
   lyssna vocab list|add|remove [TERM]   the dictation vocabulary (names and words to spell right)
+  lyssna meeting start|stop|cancel|status   record a meeting (the transcript is made after stop)
 """
 
 from __future__ import annotations
@@ -105,6 +106,24 @@ def _print_status(resp: dict | None) -> int:
     st = resp.get("status", {})
     print(f"{st.get('state')} {st.get('index', 0)}/{st.get('total', 0)} speed={st.get('speed')} {st.get('text', '')}")
     return 0
+
+
+def _print_meeting(resp: dict | None) -> int:
+    """The app's meeting state: "recording 12:34", "processing 40%", "done"..."""
+    if resp is None:
+        print("Lyssna app is not running. Start it with: lyssna", file=sys.stderr)
+        return 1
+    if not resp.get("ok") and resp.get("error"):
+        print(resp["error"], file=sys.stderr)
+        return 1
+    from .menu import meeting_clock
+
+    st = resp.get("status", {}).get("meeting", {})
+    state = st.get("state", "idle")
+    detail = {"recording": meeting_clock(float(st.get("seconds", 0.0))),
+              "processing": f"{int(float(st.get('progress', 0.0)) * 100)}%"}.get(state, st.get("message", ""))
+    print(f"{state} {detail}".rstrip())
+    return 0 if resp.get("ok") else 1
 
 
 def cmd_speak(text: str, force_standalone: bool = False) -> int:
@@ -355,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
         return _print_status(host.ipc.send({"cmd": "button", "value": (rest[:1] or ["toggle"])[0]}))
     if head == "speed" and rest:
         return _print_status(host.ipc.send({"cmd": "speed", "value": float(rest[0])}))
+    if head == "meeting" and len(rest) <= 1:
+        return _print_meeting(host.ipc.send({"cmd": "meeting", "value": (rest[:1] or ["status"])[0]}))
     if head == "seek" and rest:
         return _print_status(host.ipc.send({"cmd": "seek_to", "value": float(rest[0])}))
     if head == "doctor":
