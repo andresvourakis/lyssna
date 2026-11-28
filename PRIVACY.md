@@ -1,13 +1,14 @@
 # Privacy
 
-Lyssna is an app for the Mac and for Windows that reads selected text aloud and types what you dictate. This page lists everything it touches, where it keeps it, and what leaves the computer. It describes the code in this repository. The sections below describe the Mac app; [On Windows](#on-windows) lists where the Windows app keeps its data and what it does differently.
+Lyssna is an app for the Mac and for Windows that reads selected text aloud, types what you dictate and makes transcripts of meetings. This page lists everything it touches, where it keeps it, and what leaves the computer. It describes the code in this repository. The sections below describe the Mac app; [On Windows](#on-windows) lists where the Windows app keeps its data and what it does differently.
 
 ## In short
 
 - With the local voice (Kokoro, the default) or the system voice of macOS or Windows, text never leaves the computer.
 - With a cloud voice, each sentence goes to that provider over HTTPS, with the user's own key.
 - Dictation runs on the computer by default: the recording and the text never leave it. With an online engine, the recording or the text goes to that provider, with the user's own key.
-- The microphone is on only while you dictate. Recordings stay in memory and are never saved or logged.
+- The microphone is on only while you dictate or record a meeting. Dictation recordings stay in memory and are never saved or logged.
+- A meeting recording is written to disk while it records, turned into a transcript on the computer and then deleted. The transcript stays on the computer until you delete it. Nothing about a meeting is sent anywhere.
 - No analytics, no telemetry, no crash reporting, no update checks. Lyssna makes no network requests other than the ones listed below.
 - The Support Lyssna links open the Lyssna website in your browser, and only when you click one. The link carries nothing about you or your usage, and the app itself sends nothing.
 - An administrator can force local-only mode on managed Macs and PCs. It covers reading and dictation.
@@ -22,6 +23,9 @@ Lyssna is an app for the Mac and for Windows that reads selected text aloud and 
 | Dictation history | `~/Library/Application Support/Lyssna/dictation/history.json` (readable only by the user) | 30 days by default (see below) |
 | Dictionary | `~/Library/Application Support/Lyssna/dictation/vocabulary.json` (readable only by the user) | Until removed in **History > Dictionary** |
 | Dictation models | `~/Library/Application Support/Lyssna/dictation/models/` | Until uninstalled |
+| Meeting recording | `~/Library/Application Support/Lyssna/meetings/<id>/` (`me.wav` and `others.wav`, readable only by the user) | Until the transcript is made; until the meeting is deleted if `keep_audio = true` is set or the transcript could not be made |
+| Meeting transcripts and speaker names | `~/Library/Application Support/Lyssna/meetings/<id>/meeting.json` (readable only by the user) | Until you delete the meeting |
+| Speaker models | `~/Library/Application Support/Lyssna/dictation/models/` | Until uninstalled |
 | API keys | macOS login Keychain, service `io.github.andresvourakis.lyssna`, one item per provider (`inworld`, `cartesia`, `elevenlabs`, `openai`, `anthropic`) | Until removed in **Settings > API Keys** (the Anthropic key only in Keychain Access) or in Keychain Access |
 | Audio cache | `~/Library/Caches/Lyssna/` | Capped at 500 MB, or off (see below) |
 | Usage counter | `~/Library/Application Support/Lyssna/usage.json` | Up to 12 months |
@@ -38,6 +42,12 @@ Lyssna is an app for the Mac and for Windows that reads selected text aloud and 
 **Pasting dictated text.** macOS has no general way to type text into another app, so Lyssna puts the text on the clipboard, presses Command-V, and about half a second later puts the previous clipboard back (every item in every format), unless something else was copied in the meantime. The dictated text is marked on the clipboard as transient and concealed (the nspasteboard.org convention), so clipboard managers that follow it neither record nor show it. When no text field is in front, the text is left on the clipboard as a normal entry for you to paste.
 
 **Learning corrections.** Right after a paste, Lyssna watches the text field it pasted into, so it can learn a name or word you correct. It reads that one field's text through the Accessibility API a few times a second, for at most a minute, and stops as soon as you move to another field, another app comes to the front or another dictation starts. The field's text stays in memory. Only the corrected word and the form it replaced (1 to 3 words each) are saved, in the dictionary. Turn this off with `auto_learn = false` under `[dictation]` in the config file.
+
+**Meeting recording.** **Start Meeting** in the Lyssna menu, or its hotkey, records two tracks: the microphone (you) and the computer's sound (the other people in the call). Both are written as WAV files to the meeting's folder while it records, so a meeting is not lost if Lyssna quits; an unfinished one is picked up at the next launch. A small indicator with a red dot shows beside the pill for as long as it records, and the menu bar shows the running time. The recording stops when you stop it, after 10 minutes with nobody talking, or after 3 hours (`silence_minutes` and `max_hours` under `[meeting]`). Lyssna leaves its own read-aloud voice out of the computer's sound.
+
+Lyssna then makes the transcript on this Mac, with the same Parakeet model dictation uses and two speaker models that tell the other voices apart. Your microphone is labelled "Me" and the other voices "Speaker 1", "Speaker 2" and so on. Lyssna does not know who they are; the names you give them are saved in the meeting's file. Once the transcript is made, the audio is deleted, unless `keep_audio = true` is set under `[meeting]`. If the transcript cannot be made, the audio is kept so nothing is lost. **Delete meeting…** in the Meetings window deletes the meeting's folder with its transcript and any audio. **Copy for AI** only puts the transcript, with a request for a summary, on the clipboard; where you paste it is up to you.
+
+**Recording other people.** Tell everyone in the meeting that you are recording it. In some places it is against the law to record people without their consent. Before the first meeting Lyssna shows a reminder with a message you can paste in the call's chat, and at the start of each later one a notice says to tell the others.
 
 **Dictation history.** Each dictation is kept so you can find it again in the **History** window: the pasted text, the speech model's transcript before any correction, the number of words, the seconds of audio and the engines used. Audio is kept only for a failed dictation, so you can retry it (see Microphone). Entries are deleted after 30 days; `history_days` under `[dictation]` changes that (0 keeps nothing and deletes what is there, -1 keeps everything). **Clear History…** in the History window deletes every entry. Totals for the window (words, dictations, seconds) are counts only and stay after the entries are deleted.
 
@@ -68,6 +78,8 @@ The menu always shows where text goes with the current voice provider: "Text sta
 
 **Dictation on this Mac (Parakeet and S1-mini, the default):** nothing. The one exception is the one-time download of the model files (about 1.1 GB on Apple silicon, about 660 MB on Intel, where only the speech model runs) from huggingface.co, which hands the large files to its download network (hosts under `cdn.hf.co`, such as `us.aws.cdn.hf.co`). Lyssna sends nothing in those requests beyond a normal HTTPS download, and checks each file against a fixed SHA-256 hash.
 
+**Meeting notes:** nothing. The recording, the transcript and the speaker names stay on the Mac. The one exception is the one-time download of the two speaker models (about 36 MB) from huggingface.co, the first time you start a meeting, in the same way as the dictation models.
+
 **Online dictation engines:** with the user's own key, over HTTPS:
 
 | Engine | What is sent | Endpoint |
@@ -84,12 +96,13 @@ The menu shows where dictation goes: "Speech stays on this Mac", or "Speech is s
 
 ## What the logs contain
 
-The log records events, not content. It never contains the text being read, dictated text or audio, clipboard contents, API keys or a provider's error responses. A reading writes lines such as `speaking 412 chars from selection (accessibility)` and `synthesized chunk 3 (88 chars) in 0.41s via inworld`: lengths, sentence numbers, timings, and the provider name. When a reading fails, the log records the provider, the error type, the HTTP status if there is one and the length of the error message, for example `chunk 3 failed via inworld: ProviderError, HTTP 401, 87 chars of detail not logged`. The message itself is only shown briefly on screen. A dictation writes lines with the seconds of audio, the number of words, the engines, timings and token counts. Other lines record settings changes (voice provider, voice id, play button on or off, dictation engines), player window positions, display names and sizes, download progress and file paths in the user's home folder.
+The log records events, not content. It never contains the text being read, dictated text or audio, meeting transcripts, titles or speaker names, clipboard contents, API keys or a provider's error responses. A reading writes lines such as `speaking 412 chars from selection (accessibility)` and `synthesized chunk 3 (88 chars) in 0.41s via inworld`: lengths, sentence numbers, timings, and the provider name. When a reading fails, the log records the provider, the error type, the HTTP status if there is one and the length of the error message, for example `chunk 3 failed via inworld: ProviderError, HTTP 401, 87 chars of detail not logged`. The message itself is only shown briefly on screen. A dictation writes lines with the seconds of audio, the number of words, the engines, timings and token counts. A meeting writes lines when it starts and stops, with its length in seconds, the sample rate of each track, and for the transcript the number of pieces, words, turns and speakers and how long it took. Other lines record settings changes (voice provider, voice id, play button on or off, dictation engines), player window positions, display names and sizes, download progress and file paths in the user's home folder.
 
 ## Permissions
 
 - **Accessibility.** Needed to read the selected text, to receive the global hotkeys and the dictation key, to paste dictated text and to notice corrections right after a paste. The keyboard listener looks at each key press only to check whether it is one of Lyssna's hotkeys. It takes those hotkeys for itself and passes every other key through unchanged; keys are not stored or logged. The mouse listener is listen-only: it notices drags and double-clicks so the play button can appear, and cannot block or change input. Nothing is recorded.
-- **Microphone.** Needed to dictate. macOS asks the first time you dictate, or when you click **Allow** in the setup window. The microphone is on only while you dictate.
+- **Microphone.** Needed to dictate. macOS asks the first time you dictate or start a meeting, or when you click **Allow** in the setup window. The microphone is on only while you dictate or record a meeting.
+- **System Audio Recording.** Needed only for meeting notes, to record the other people in a call. It needs macOS 14.2 or later. macOS asks the first time a meeting starts, or when you click **Allow** on the computer sound row in the setup window. You can change it in System Settings > Privacy & Security > Screen & System Audio Recording. Without it, a meeting records only your microphone.
 - **Network.** Only for the requests above.
 - **Login item.** Only if the user turns on **Settings > Start at Login**.
 
@@ -104,7 +117,7 @@ Local-only mode does not change the audio cache or the dictation history. To kee
 
 ## Removing everything
 
-The uninstall script with `--purge` deletes the app and its four folders (`~/.config/lyssna`, `~/Library/Application Support/Lyssna` with the dictation history, dictionary and models, `~/Library/Caches/Lyssna` and `~/Library/Logs/Lyssna`); see [docs/INSTALL.md](docs/INSTALL.md). API keys stay in the Keychain until removed in **Settings > API Keys** before uninstalling, or deleted in Keychain Access (items named "Lyssna API key").
+The uninstall script with `--purge` deletes the app and its four folders (`~/.config/lyssna`, `~/Library/Application Support/Lyssna` with the dictation history, dictionary, models and meetings, `~/Library/Caches/Lyssna` and `~/Library/Logs/Lyssna`); see [docs/INSTALL.md](docs/INSTALL.md). API keys stay in the Keychain until removed in **Settings > API Keys** before uninstalling, or deleted in Keychain Access (items named "Lyssna API key").
 
 ## On Windows
 
@@ -118,7 +131,8 @@ The Windows app reads, dictates and connects the same way as the Mac app, and ma
 | Dictation history | `%LOCALAPPDATA%\Lyssna\dictation\history.json` |
 | Failed dictation recordings | `%LOCALAPPDATA%\Lyssna\dictation\failed\` |
 | Dictionary | `%LOCALAPPDATA%\Lyssna\dictation\vocabulary.json` |
-| Dictation models | `%LOCALAPPDATA%\Lyssna\dictation\models\` |
+| Dictation models and speaker models | `%LOCALAPPDATA%\Lyssna\dictation\models\` |
+| Meeting recordings and transcripts | `%LOCALAPPDATA%\Lyssna\meetings\` |
 | Local voice model | `%LOCALAPPDATA%\Lyssna\kokoro\` |
 | Usage counter | `%LOCALAPPDATA%\Lyssna\usage.json` |
 | Audio cache | `%LOCALAPPDATA%\Lyssna\Cache\` |
@@ -135,7 +149,9 @@ The Windows app reads, dictates and connects the same way as the Mac app, and ma
 
 **Keys and mouse.** Windows needs no Accessibility permission. Lyssna watches the keyboard and the mouse with standard Windows hooks. The keyboard hook takes Lyssna's hotkeys and the dictation keys for itself and passes every other key through unchanged. The mouse hook only notices drags and double-clicks and never blocks anything. Keys and mouse movements are not stored or logged.
 
-**Microphone.** Windows does not ask each desktop app for the microphone. Lyssna can use it when microphone access, and microphone access for desktop apps, are on in **Settings > Privacy & security > Microphone**. The microphone is on only while you dictate, and the Windows microphone indicator shows only then.
+**Microphone.** Windows does not ask each desktop app for the microphone. Lyssna can use it when microphone access, and microphone access for desktop apps, are on in **Settings > Privacy & security > Microphone**. The microphone is on only while you dictate or record a meeting, and the Windows microphone indicator shows only then.
+
+**Meeting notes.** On Windows a meeting records only the microphone for now: recording the computer's sound is not built yet, so the transcript has only what the microphone hears. The tray icon gets a red dot while a meeting records. Everything else about meetings is the same as on the Mac, and nothing is sent anywhere.
 
 **Start at login.** Only if you turn on **Settings > Start at Login**. Lyssna then adds a value named `Lyssna`, with the path of `Lyssna.exe`, under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
 

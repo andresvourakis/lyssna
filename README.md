@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20and%2011-141414" alt="Windows 10 and 11">
 </p>
 
-Lyssna does two things on your Mac or Windows PC. Select text in any app, press Control-Option-S (Ctrl+Alt+S on Windows), and hear it read aloud in a natural voice. Or hold fn (Ctrl+Win on Windows) and speak, and Lyssna types what you said wherever your cursor is.
+Lyssna does three things on your Mac or Windows PC. Select text in any app, press Control-Option-S (Ctrl+Alt+S on Windows), and hear it read aloud in a natural voice. Hold fn (Ctrl+Win on Windows) and speak, and Lyssna types what you said wherever your cursor is. Or record a meeting, and Lyssna writes a transcript that shows who said what.
 
 <p align="center">
   <img src="docs/images/demo.gif" width="840" alt="A 20 second demo: a spoken sentence lands in an email as clean text, then a selected paragraph is read aloud while the pill on the screen edge fills up.">
@@ -18,6 +18,7 @@ Lyssna does two things on your Mac or Windows PC. Select text in any app, press 
 
 - **A voice that sounds human.** Not the robotic system voice.
 - **Dictation that cleans up.** Filler words and false starts go, punctuation goes in, and it learns the names you correct.
+- **Meeting notes.** Record a call and get the transcript with each speaker's turns, ready to copy or export.
 - **Free, and it runs on your computer.** No account, no API key, and your text and voice never leave the computer.
 - **Works in any app.** Browsers, mail, PDFs, Slack, the terminal. If you can select it, Lyssna can read it. If you can type in it, Lyssna can dictate into it.
 - **Open source.** GPL-3.0. Read the code, build it yourself, change it.
@@ -75,6 +76,7 @@ Select text and a small play button appears just above the selection. Click it, 
 | Faster / slower          | ⌃⌥= / ⌃⌥-     | Ctrl+Alt+= / Ctrl+Alt+-          |
 | Play button on / off     | ⌃⌥B           | Ctrl+Alt+B                       |
 | Paste last dictation     | ⌃⌥V           | Ctrl+Alt+V                       |
+| Start / stop a meeting   | ⌃⌥M           | Ctrl+Alt+M                       |
 
 If nothing is selected, Control-Option-S (Ctrl+Alt+S) reads the clipboard instead. On Windows the hotkeys use the left Alt key; AltGr does not count as Alt.
 
@@ -122,6 +124,16 @@ macOS also uses fn as the Globe key. Set **System Settings > Keyboard > Press Gl
 
 **History.** **History…** in the menu lists what you dictated, searchable, for 30 days.
 
+## Meeting notes
+
+Choose **Start Meeting** in the Lyssna menu, or press Control-Option-M (Ctrl+Alt+M on Windows). Before the first meeting, Lyssna reminds you to tell the others you are recording and gives you a message to paste in the call's chat. The first time, it also downloads two small speaker models (about 36 MB).
+
+While it records, a small indicator beside the pill shows a red dot, the running time and a stop button. Stop with that button, with **Stop Meeting** in the menu or with the hotkey. Lyssna also stops by itself after 10 minutes with nobody talking, or after 3 hours. It then writes the transcript on your computer, which takes a few minutes.
+
+**Meetings…** in the menu opens the Meetings window: your meetings by day, and each transcript with the speaker and time above every turn. Your microphone is "Me" and the others are "Speaker 1", "Speaker 2" and so on. Lyssna does not know their names; click a speaker to rename it everywhere in that meeting. **Copy transcript** copies it as text, **Export…** saves it as Markdown or plain text, and **Copy for AI** copies it with a request for a summary, decisions and action points, to paste into the AI you use.
+
+On the Mac, Lyssna records your microphone and the computer's sound, which needs macOS 14.2 or later and the System Audio Recording permission. On Windows it records only the microphone for now. The speaker labels are less accurate when many people talk over each other, and when you use speakers instead of headphones.
+
 ## Voices
 
 The default voice is **Kokoro**, a free model that runs on your computer. It needs no account and no key, it downloads once (about 210 MB), and after that it works offline. Pick between eight English voices (US and UK) under **Voice**.
@@ -146,7 +158,8 @@ A heavy reader (roughly five hours of listening a month) pays a few dollars a mo
 - With the local voice (Kokoro) or the system voice of macOS or Windows, your text never leaves the computer.
 - With a cloud voice, each sentence is sent over HTTPS to that provider, using your own key, under that provider's terms.
 - Dictation on your computer keeps your voice and text there. With a cloud engine, the recording goes to OpenAI (or Inworld) and the text to Anthropic, with your own keys.
-- The microphone is on only while you dictate. Recordings stay in memory and are never saved. Dictated text is kept in the history for 30 days.
+- The microphone is on only while you dictate or record a meeting. Dictation recordings stay in memory and are never saved. Dictated text is kept in the history for 30 days.
+- Meeting transcripts are made on your computer and stay there until you delete them. The meeting's audio is deleted once the transcript is made, unless you set `keep_audio = true` under `[meeting]`.
 - API keys are stored in the macOS Keychain, or in Windows Credential Manager on Windows.
 - No analytics, no telemetry, no update checks. The log records lengths and timings, never your text.
 - Full details, with every file path: [PRIVACY.md](PRIVACY.md).
@@ -168,6 +181,8 @@ A heavy reader (roughly five hours of listening a month) pays a few dollars a mo
 **Holding fn opens the emoji picker.** Set **System Settings > Keyboard > Press Globe key to** to **Do Nothing**. The setup window has a button that opens that page.
 
 **Dictation types nothing.** On the Mac, check that Lyssna may use the microphone in System Settings > Privacy & Security > Microphone. On Windows, check that microphone access and desktop apps' access to the microphone are on in Settings > Privacy & security > Microphone. When no text field is in front, the text is left on the clipboard instead; press Command-V (Ctrl+V on Windows) to paste it.
+
+**The transcript only has my voice (Mac).** Lyssna cannot record the computer's sound. Turn on Lyssna under System Settings > Privacy & Security > Screen & System Audio Recording, in the System Audio Recording Only list, or use the computer sound row in **Setup…**. It needs macOS 14.2 or later. On Windows, meetings record only the microphone for now.
 
 **Where is the log?** In the Lyssna menu, **Settings > Open Log**. The file is `~/Library/Logs/Lyssna/lyssna.log` on the Mac and `%LOCALAPPDATA%\Lyssna\Logs\lyssna.log` on Windows. Include the relevant lines when you [open an issue](https://github.com/andresvourakis/lyssna/issues).
 
@@ -207,6 +222,7 @@ cli.py ──socket──▶ controller.py ◀── app.py (menu bar or tray, h
 - `providers/` has one small class per voice provider. `providers/kokoro.py` runs the local voice and `download.py` fetches its model files once, with pinned hashes.
 - `cache.py` keeps synthesized audio in `~/Library/Caches/Lyssna` (`%LOCALAPPDATA%\Lyssna\Cache` on Windows), so reading the same text again is free and instant.
 - `dictation/` turns speech into text: `recorder.py` records in memory, `pipeline.py` runs a speech engine (`transcribers/`) and a cleanup engine (`cleaners/`), `insert.py` pastes the result, `vocabulary.py` and `learn.py` keep the dictionary, and `history.py` keeps the history.
+- `meeting/` turns a meeting into a transcript: `capture.py` writes the microphone and the computer's sound to disk, `process.py` finds the speakers (`speakers.py`), drops echo from your track (`echo.py`), transcribes with Parakeet and builds the turns (`merge.py`), `store.py` keeps the meetings, and `session.py` runs a meeting from start to transcript. `mac/sysaudio.py` records the computer's sound with a Core Audio process tap; `win/sysaudio.py` has no recording yet.
 - `keystore.py` stores API keys in the macOS Keychain (through `mac/credentials.py`) or in Windows Credential Manager (through `win/credentials.py`) and reads them at launch on a background thread. `migrate.py` carries over settings from the app's earlier name.
 - `mac/ipc.py` is a Unix socket (`win/ipc.py` a named pipe on Windows), so the command line and the app share one player.
 - `host.py` picks the Mac modules in `mac/` or their Windows twins in `win/`; the rest of the code reaches the system only through it.

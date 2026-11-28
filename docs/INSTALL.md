@@ -1,7 +1,7 @@
 LYSSNA
 
-Lyssna reads text aloud on your Mac or Windows PC and types
-what you say.
+Lyssna reads text aloud on your Mac or Windows PC, types what
+you say and makes transcripts of meetings.
 
 The Mac steps come first. The Windows steps are further down,
 under WINDOWS.
@@ -56,6 +56,13 @@ A setup window opens and walks you through it: allow
 Accessibility, choose a voice, allow the microphone and
 download the speech models.
 
+On macOS 14.2 or later the setup window also offers to allow
+the computer's sound, for meetings. This one is optional.
+macOS calls it System Audio Recording. Without it, a meeting
+records only your microphone. You can turn it on later in
+System Settings > Privacy & Security > Screen & System Audio
+Recording.
+
 Lyssna lives in the menu bar at the top right of the screen.
 Click its icon to see the hotkeys and settings, or choose
 Setup… to open the setup window again.
@@ -80,8 +87,8 @@ Paste this into Terminal:
   curl -fsSL https://raw.githubusercontent.com/andresvourakis/lyssna/main/scripts/uninstall.sh | sh
 
 This removes the app and keeps your settings. To also delete
-settings, history, models and logs, add  -s -- --purge  to
-the end of the line.
+settings, history, meetings, models and logs, add
+-s -- --purge  to the end of the line.
 
 API keys you added stay in your Keychain. Remove them under
 Settings > API Keys in the menu before you uninstall.
@@ -154,6 +161,10 @@ security > Microphone: microphone access, and the one that
 lets desktop apps use the microphone. They are on unless
 someone turned them off.
 
+On Windows, meetings record only the microphone for now.
+Recording the computer's sound, so the transcript includes the
+other people in a call, is not built yet.
+
 To start Lyssna when you sign in to Windows, click its icon
 and turn on Settings > Start at Login.
 
@@ -178,7 +189,7 @@ Paste this into PowerShell:
 
 This removes the app from %LOCALAPPDATA%\Programs\Lyssna, the
 Start menu entry and the start at login entry. It keeps your
-settings, history, models, logs and saved API keys.
+settings, history, meetings, models, logs and saved API keys.
 
 To delete those too, paste this instead:
 
@@ -188,8 +199,8 @@ That also deletes these two folders and the API keys Lyssna
 saved in Windows Credential Manager:
 
   %APPDATA%\Lyssna         (settings)
-  %LOCALAPPDATA%\Lyssna    (history, dictionary, models,
-                            audio cache and logs)
+  %LOCALAPPDATA%\Lyssna    (history, dictionary, meetings,
+                            models, audio cache and logs)
 
 If you installed from the zip, quit Lyssna, turn off Settings >
 Start at Login, and delete the Lyssna folder yourself. To
