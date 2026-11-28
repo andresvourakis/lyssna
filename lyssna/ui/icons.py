@@ -311,6 +311,38 @@ def _gearshape(w: float) -> QPainterPath:
     return _union(_stroke(gear, w), _stroke(hole, w))
 
 
+def _record(w: float) -> QPainterPath:
+    """A solid dot (the meeting's record light)."""
+    return _circle(0.0, 0.0, 0.40)
+
+
+def _stop(w: float) -> QPainterPath:
+    """A solid square with soft corners (stop the meeting)."""
+    return _rrect(-0.36, -0.36, 0.36, 0.36, 0.09)
+
+
+def _person(w: float) -> QPainterPath:
+    """A head and shoulders, drawn as strokes (a speaker)."""
+    h = w / 2
+    head = _circle(0.0, -0.22, 0.20 - h)
+    shoulders = QPainterPath()
+    shoulders.moveTo(-0.40 + h, 0.47 - h)
+    shoulders.cubicTo(-0.40 + h, 0.16, -0.20, 0.06, 0.0, 0.06)
+    shoulders.cubicTo(0.20, 0.06, 0.40 - h, 0.16, 0.40 - h, 0.47 - h)
+    shoulders.closeSubpath()
+    return _union(_stroke(head, w), _stroke(shoulders, w))
+
+
+def _square_and_arrow_up(w: float) -> QPainterPath:
+    """An open box with an arrow leaving it upwards (export, share)."""
+    h = w / 2
+    box = _line((-0.16, -0.10), (-0.36 + h, -0.10), (-0.36 + h, 0.52 - h), (0.36 - h, 0.52 - h), (0.36 - h, -0.10),
+                (0.16, -0.10))
+    shaft = _line((0.0, -0.56 + h), (0.0, 0.20))
+    head = _line((-0.17, -0.39 + h), (0.0, -0.56 + h), (0.17, -0.39 + h))
+    return _union(_stroke(box, w), _stroke(shaft, w), _stroke(head, w))
+
+
 ICONS: dict[str, Callable[[float], QPainterPath]] = {
     "play.fill": _play,
     "pause.fill": _pause,
@@ -335,6 +367,10 @@ ICONS: dict[str, Callable[[float], QPainterPath]] = {
     "ellipsis": _ellipsis,
     "exclamationmark.triangle": _exclamation_triangle,
     "gearshape": _gearshape,
+    "circle.fill": _record,
+    "stop.fill": _stop,
+    "person": _person,
+    "square.and.arrow.up": _square_and_arrow_up,
 }
 
 NAMES = tuple(ICONS)
