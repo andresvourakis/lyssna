@@ -35,15 +35,24 @@ Dragging follows DragPanel.sendEvent_: only when `draggable`; widgets marked
 `consumes_mouse = True` (the scrub bar) get their own events; a press that travels less than
 layout.panel.DRAG_SLOP is a click, delivered to the button under the mouse or else to clicked().
 
-The legacy Mac panel also rebuilds itself when the window server drops it from every Space (a
-quirk seen with AppKit panels). That is not ported: order_front only asks, a moment after
-showing, whether the window server lists the window as on screen, and logs a warning when it
-does not, so the side-by-side stage can see whether the quirk exists under Qt too."""
+Getting on screen, and staying there. On a Mac the window server can drop an all-Spaces panel
+from every Space (after sleep, a lock or an unplugged display) while AppKit still calls it
+visible, and only a brand new native window comes back, as in legacy/ui/panel.py. So a moment
+after every order_front the panel asks the twin whether the window server lists the window as
+on screen, and when it does not, it rebuilds: Qt destroys and re-creates the QWindow under the
+panel, which makes a new NSPanel (a new window number), and the panel shows it again. The
+frame, the opacity and the click-through flag live on the QWindow and survive that, and the
+native settings and the mouse watches go back on through the new winId and order_front's path.
+A 2 s cooldown keeps a real failure from turning into a rebuild loop, and one more look a
+moment later only logs whether it worked. The same check runs on every shown panel a moment
+after the Mac wakes, unlocks or changes Space (host.window.watch_wake), so the resting pill comes
+back without waiting for the next order-front."""
 
 from __future__ import annotations
 
 import logging
 import math
+import time
 import weakref
 from collections.abc import Callable
 
@@ -76,6 +85,8 @@ SHADOW_LAYERS = (  # (blur radius, y offset, alpha)
 )
 FRAME_SECS = 0.25  # NSAnimationContext's default, for animated set_frame
 VERIFY_SECS = 0.25  # after an order-front, when to ask whether the window is on screen (the legacy VERIFY_DELAY)
+REBUILD_COOLDOWN = 2.0  # seconds; a genuine failure must not turn into a rebuild loop (the legacy value)
+WAKE_SECS = 0.5  # after a wake, an unlock or a Space change, when to check the shown panels (the window server needs a moment)
 
 WINDOW_FLAGS = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                 | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.NoDropShadowWindowHint)
@@ -226,6 +237,44 @@ def _cursor_pos():
     return QCursor.pos()
 
 
+def _clock() -> float:
+    """Seconds for the rebuild cooldown (replaced in the tests)."""
+    return time.monotonic()
+
+
+# -- checking every shown panel after a wake ---------------------------------------------------
+
+_panels: weakref.WeakSet[FloatingPanel] = weakref.WeakSet()  # every live FloatingPanel
+_wake_watched = False
+
+
+def _watch_wake() -> None:
+    """Ask the twin, once, to tell the panels when the Mac wakes, unlocks or changes Space."""
+    global _wake_watched
+    if _wake_watched:
+        return
+    fn = getattr(host.window, "watch_wake", None)
+    if fn is None:
+        return
+    _wake_watched = True
+    fn(_woke)
+
+
+def _woke() -> None:
+    """The Mac woke, unlocked or changed Space: check the shown panels a moment later."""
+    QTimer.singleShot(round(WAKE_SECS * 1000), _check_shown_panels)
+
+
+def _check_shown_panels() -> None:
+    """The order-front check on every shown panel; hidden ones are left alone."""
+    for fp in list(_panels):
+        try:
+            if fp.visible():
+                fp._check_on_screen()
+        except Exception:
+            log.exception("checking a panel after a wake failed")
+
+
 # -- the panel ---------------------------------------------------------------------------------
 
 
@@ -255,6 +304,7 @@ class FloatingPanel:
         self.no_border = False
         self._enter_watches: list[tuple[QWidget, Callable[[], None]]] = []  # re-applied with the native styles
         self._hover_sync: QTimer | None = None  # the hover poll while the cursor is on the window (see the docstring)
+        self._last_rebuild: float | None = None  # _clock() at the last rebuild of the native window
         self.panel = PanelWindow(self)
         self.content = QWidget(self.panel)
         self.content.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -271,6 +321,8 @@ class FloatingPanel:
             if me is not None:
                 me.panel.update()
         self._unsubscribe = theme.on_scheme_change(repaint)
+        _panels.add(self)
+        _watch_wake()
         self.build(self.content)
 
     # -- for subclasses -------------------------------------------------------------------------
@@ -444,12 +496,65 @@ class FloatingPanel:
         QTimer.singleShot(round(VERIFY_SECS * 1000), self.panel, check)  # dropped if the window goes first
 
     def _check_on_screen(self) -> None:
-        """Log when the window server does not list the shown window as on screen (see the
-        module docstring). Only a log line: nothing is rebuilt."""
+        """Rebuild the shown window when the window server does not list it as on screen (see
+        the module docstring). None, when the twin cannot ask, never rebuilds; nor does a hidden
+        window, a second failure within REBUILD_COOLDOWN or a live drag (the next check will)."""
         if not self.panel.isVisible():
             return
-        if host.window.is_on_screen(self.panel) is False:
-            log.warning("%s window not on screen after order-front", type(self).__name__)
+        if host.window.is_on_screen(self.panel) is not False:
+            return
+        name = type(self).__name__
+        log.warning("%s window not on screen after order-front; rebuilding", name)
+        now = _clock()
+        if self._last_rebuild is not None and now - self._last_rebuild < REBUILD_COOLDOWN:
+            log.warning("%s window: rebuilt %.1fs ago, not rebuilding again", name, now - self._last_rebuild)
+            return
+        if self._press is not None:
+            log.warning("%s window: a drag is live, not rebuilding now", name)
+            return
+        self._last_rebuild = now
+        self._rebuild_window()
+        ref = weakref.ref(self)
+
+        def confirm() -> None:
+            me = ref()
+            if me is not None:
+                me._confirm_rebuild()
+        QTimer.singleShot(round(VERIFY_SECS * 1000), self.panel, confirm)
+
+    def _confirm_rebuild(self) -> None:
+        """One look at the rebuilt window, for the log only: no second rebuild."""
+        if not self.panel.isVisible():
+            return
+        name = type(self).__name__
+        answer = host.window.is_on_screen(self.panel)
+        if answer:
+            log.info("%s window rebuilt and on screen", name)
+        elif answer is False:
+            log.error("%s window still not on screen after rebuild", name)
+
+    def _rebuild_window(self) -> None:
+        """A brand new native window under the panel widget, shown and on top again. Qt's
+        destroy and create make a new NSPanel (a new window number, measured under Cocoa) and
+        keep the geometry and the opacity; the new winId puts the native settings and the mouse
+        watches back on. create() takes the window flags from the widget again, which drops
+        click-through (set on the QWindow alone), so that flag goes back on here, and with it the
+        native settings. Destroying hides the widget, so it is shown again, through
+        order_front's own path minus its check (the caller takes the one confirming look). The
+        frame and the alpha are put back as well, in case a platform loses them, and running
+        animations carry on from there."""
+        handle = self.panel.windowHandle()
+        if handle is None:
+            return
+        frame = self.frame()
+        handle.destroy()
+        handle.create()
+        self._apply_frame(frame)
+        self._set_alpha(self._alpha)
+        if not self.panel.isVisible():
+            self.panel.show()
+        self._set_window_flag(Qt.WindowType.WindowTransparentForInput, self._click_through)
+        host.window.bring_to_top(self.panel)
 
     def hide(self) -> None:
         if self._frame_anim is not None:

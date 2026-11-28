@@ -145,6 +145,10 @@ def is_on_screen(widget) -> bool | None:
     return None
 
 
+def watch_wake(callback) -> None:
+    """Nothing to do on Windows: it has not shown the Mac's lost-window quirk (see is_on_screen)."""
+
+
 def prepare_app() -> None:
     """Nothing to do on Windows before the QApplication exists: there is no Dock to keep out of
     (the taskbar identity is instance.set_app_id, which run() calls first)."""
