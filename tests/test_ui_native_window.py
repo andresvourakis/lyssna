@@ -216,7 +216,7 @@ def test_a_window_missing_from_the_screen_is_rebuilt_once_and_checked_again(chec
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="lyssna.ui.panel"):
             fp.order_front()
-            pump(until=lambda: any(text in r.message for r in caplog.records))
+            pump(until=lambda text=text: any(text in r.message for r in caplog.records))
             pump(0.02)
         assert rebuilds == [1], after
         assert fake.names().count("is_on_screen") == 2  # the check and the one confirming look, no more
@@ -316,7 +316,7 @@ def test_a_wake_checks_the_shown_panels_only(checks, monkeypatch):
     monkeypatch.setattr(checks.panel, "WAKE_SECS", 0.0)
     fake = FakeTwin(on_screen=True)
     monkeypatch.setattr(host, "window", fake)
-    shown, hidden = _panel(), _panel()
+    shown, _hidden = _panel(), _panel()  # the second stays hidden and must not be checked
     subscribed = [c for c in fake.calls if c[0] == "watch_wake"]
     assert len(subscribed) == 1  # once, for every panel
     shown.panel.show()
