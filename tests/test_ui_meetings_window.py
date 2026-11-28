@@ -110,10 +110,26 @@ def test_builds_with_its_sizes_and_title(make):
 
 def test_empty_state(make):
     w = make()
-    assert w.items == []
-    assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
+    assert [i.texts() for i in w.items] == [[L.EMPTY_LIST]]  # the list says where meetings will be
+    assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]  # no button: the menu hint instead
     assert not w.state.isHidden() and w.transcript.isHidden() and w.title_view.isHidden()
-    assert w.search_box.isHidden()
+    assert w.search_box.isHidden() and w.start_button.isHidden()
+
+
+def test_empty_state_starts_a_meeting(make, store, clock):
+    started = []
+    w = make(on_start=lambda: started.append(1))
+    assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
+    assert not w.start_button.isHidden() and w.start_button.primary and w.start_button.text() == L.START
+    # Centred in the meeting's pane, under the lines.
+    pane_x = L.LIST_W + 1
+    assert abs(w.start_button.x() + w.start_button.width() / 2 - (pane_x + (w.width() - pane_x) / 2)) <= 1
+    assert w.start_button.y() >= w.state.y() + w.state.reserved_top() + L.STATE_BUTTON_GAP - 1
+    w.start_button.click()
+    assert started == [1]
+    add(store, clock)
+    w._refresh(force=True)
+    assert w.start_button.isHidden()
 
 
 def test_grouped_by_day_newest_first_with_status_words(make, store, clock):
@@ -252,11 +268,21 @@ def test_rename_a_speaker_everywhere_and_reset(make, store, clock):
     w.edit_speaker("s1", head)
     assert not w.speaker_box.isHidden()
     assert w.speaker_field.text() == "Speaker 1"
+    # The field sits on the name: its box starts SPEAKER_FIELD_PAD before it, at least MIN wide,
+    # and the turn's time stays beside it.
+    x = w.transcript.head_line(head)[0]
+    assert w.speaker_box.x() == round(x - L.SPEAKER_FIELD_PAD)
+    assert L.SPEAKER_FIELD_MIN <= w.speaker_box.width() <= L.SPEAKER_FIELD_MAX
+    assert not w.speaker_time.isHidden() and w.speaker_time.text == "0:02"
+    assert w.speaker_time.x() > w.speaker_box.x() + w.speaker_box.width()
+    narrow = w.speaker_box.width()
+    w.speaker_field.setText("A much longer name for this speaker")
+    assert w.speaker_box.width() > narrow  # it grows with the name
     w.speaker_field.setText("Maya")
     w.speaker_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
     assert store.get(mid).speakers["s1"] == "Maya"
     assert transcript(w).splitlines()[0] == "Maya 0:02"
-    assert w.speaker_box.isHidden()
+    assert w.speaker_box.isHidden() and w.speaker_time.isHidden()
     w.edit_speaker("s1")
     w.speaker_field.setText("")
     w.save_speaker()
@@ -309,7 +335,39 @@ def test_copy_transcript_and_copy_for_ai(make, store, clock, no_side_effects):
     w.ai_button.click()
     assert no_side_effects[-1] == store.for_ai(mid)
     assert no_side_effects[-1].startswith("Below is the transcript")
-    assert w.ai_button.text() == L.COPIED
+    assert w.ai_button.text() == L.COPIED and w.ai_button.symbol == "checkmark"
+
+
+def test_one_main_action_and_two_quiet_ones(make, store, clock):
+    add(store, clock, "Budget")
+    w = make()
+    assert (w.copy_button.look, w.ai_button.look, w.export_button.look) == ("pill", "quiet", "quiet")
+    assert (w.copy_button.symbol, w.ai_button.symbol, w.export_button.symbol) == ("doc.on.doc", "doc.on.doc",
+                                                                                  "square.and.arrow.up")
+    widths = [b.width() for b in (w.copy_button, w.ai_button, w.export_button)]
+    w.copy_button.click()
+    w.ai_button.click()
+    assert [b.width() for b in (w.copy_button, w.ai_button, w.export_button)] == widths  # nothing moves
+
+
+def test_the_header_shares_the_columns_left_edge(make, store, clock):
+    from lyssna.ui.window import ink_left
+
+    add(store, clock, "Budget")
+    w = make()
+    cx = L.LIST_W + 1 + L.column(w.width() - L.LIST_W - 1)[0]
+    meta = w.meta.x() + w.meta.paint_offset.x() + ink_left(w.meta.font(), w.meta.value())
+    title = w.title_view.x() + L.TITLE_EDIT_PAD  # where the view puts the first glyph's ink
+    assert meta == pytest.approx(cx) and title == cx and w.copy_button.x() == cx
+    assert L.RULE_X - L.DOT_R == 0  # the dots' left edge on the same line
+
+
+def test_wide_windows_keep_a_readable_measure_on_the_left(make, store, clock):
+    add(store, clock, "Budget")
+    w = make()
+    w.resize(1600, 800)
+    assert w.transcript.left == L.PANE_PAD and w.transcript.col_w == L.COLUMN_MAX
+    assert L.COLUMN_MAX - L.INDENT == L.READING_MAX
 
 
 def test_copied_goes_back_after_a_moment(make, store, clock, monkeypatch):
@@ -410,7 +468,7 @@ def test_deleting_the_last_meeting_shows_the_empty_state(make, store, clock):
     w = make()
     w._confirm = lambda message, info, ok, then: then()
     w.delete_meeting()
-    assert w.items == [] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
+    assert [i.kind for i in w.items] == ["empty"] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
 
 
 def test_open_folder_is_offered_when_the_app_gives_it(make, store, clock):

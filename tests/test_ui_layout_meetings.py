@@ -55,10 +55,9 @@ def test_speaker_colours_are_stable():
     assert L.ME_COLOR not in L.PALETTE
 
 
-def test_column_centres_past_its_maximum():
+def test_column_stays_on_the_left_past_its_maximum():
     assert L.column(500) == (L.PANE_PAD, 500 - 2 * L.PANE_PAD)
-    left, width = L.column(1200)
-    assert width == L.COLUMN_MAX and left == round((1200 - L.COLUMN_MAX) / 2)
+    assert L.column(1200) == (L.PANE_PAD, L.COLUMN_MAX)
 
 
 def test_wording_has_no_em_dashes_or_exclamations():

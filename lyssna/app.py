@@ -306,7 +306,8 @@ class LyssnaApp:
         from .meeting import store as meeting_store
 
         if self.meetings_window is None:
-            self.meetings_window = MeetingsWindow(meeting_store.shared(), progress=self._meeting_progress)
+            self.meetings_window = MeetingsWindow(meeting_store.shared(), progress=self._meeting_progress,
+                                                 on_start=self.ctl.meeting_start)
         self.meetings_window.show()
         if meeting_id:
             self.meetings_window.show_meeting(meeting_id)

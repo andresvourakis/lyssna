@@ -3,7 +3,7 @@ the one chosen, the way Notion's and Granola's meeting notes show it.
 
     Meetings              |  Product sync                                  (serif, click to rename)
     [ Search          ]   |  28 Nov 2026, 15:30 · 34 min · 4 speakers
-    Today                 |  ( Copy transcript ) ( Copy for AI ) ( Export… )  …
+    Today                 |  ( ⧉ Copy transcript )  ⧉ Copy for AI  ⇪ Export…        …
       Product sync        |  ---------------------------------------------------------------
       15:30 · 34 min      |  ● Maya  0:04
     Yesterday             |  | Shall we start with the onboarding numbers?
@@ -45,6 +45,7 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QFontMetrics,
     QFontMetricsF,
     QKeySequence,
     QPainter,
@@ -56,19 +57,20 @@ from PySide6.QtGui import (
     QTextDocument,
     QTextFrameFormat,
 )
-from PySide6.QtWidgets import QFileDialog, QFrame, QMenu, QScrollArea, QTextBrowser, QTextEdit, QWidget
+from PySide6.QtWidgets import QAbstractButton, QFileDialog, QFrame, QMenu, QScrollArea, QTextBrowser, QTextEdit, QWidget
 
 from .. import host
 from ..meeting import store as store_mod
 from ..meeting.store import DONE, FAILED, PROCESSING, RECORDING, Meeting, MeetingStore, clock, length
 from . import theme
 from .history_window import FieldBox, HistoryWindow, Item, LineField, RowIcon, copy_to_clipboard, later, menu_style, time_label
+from .icons import draw_icon, icon_rect
 from .layout import mark as mark_layout
 from .layout import meetings as L
 from .layout.window import CENTRED
 from .mark import draw_mark
-from .widgets import PillButton, ProgressBar, rounded
-from .window import Hairline, Header, Label, LyssnaWindow, css, selection_style
+from .widgets import PillButton, ProgressBar, button_focus, rounded
+from .window import Hairline, Header, Label, LyssnaWindow, css, ink_left, place, selection_style
 
 log = logging.getLogger("lyssna.ui.meetings")
 
@@ -253,6 +255,112 @@ class InlineField(LineField):
             self.on_save()
 
 
+class ActionButton(QAbstractButton):
+    """One of the meeting's actions: a symbol and a title, on one of two looks from the app's
+    buttons. "pill" is the main action, a secondary pill (PillButton's fill and hairline) whose
+    outer edge is the frame's; "quiet" a borderless dim button (TextButton's colours) with a soft
+    tint under the cursor. `widths_for` are other titles it may show (Copied), so it is as wide
+    as the widest and never pushes its neighbours when the title flips; the content sits at the
+    left, after the padding, so the symbol never moves either."""
+
+    def __init__(self, title: str, symbol: str, parent: QWidget, *, look: str = "quiet",
+                 clicked: Callable[[], None] | None = None, widths_for: tuple[str, ...] = ()):
+        super().__init__(parent)
+        self.look = look
+        self.symbol = symbol
+        self.rest = (title, symbol)
+        self.hovered = False
+        self.setText(title)
+        self.setFont(theme.ui_font(L.ACTION_SIZE))
+        self.setAccessibleName(title)
+        self.setFocusPolicy(button_focus())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if look == "quiet" else Qt.CursorShape.ArrowCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        if clicked is not None:
+            self.clicked.connect(lambda _checked=False: clicked())
+        pad = self.pad()
+        widest = max(theme.text_width(t, self.font()) for t in (title, *widths_for))
+        self.setFixedSize(math.ceil(pad + L.ACTION_ICON + L.ACTION_ICON_GAP + widest + pad), round(L.ACTION_H))
+
+    def pad(self) -> float:
+        return L.ACTION_QUIET_PAD if self.look == "quiet" else L.ACTION_PILL_PAD
+
+    def show_state(self, title: str, symbol: str) -> None:
+        self.setText(title)
+        self.symbol = symbol
+        self.update()
+
+    def retitle(self, text: str) -> None:
+        """A passing title (Copied, Could not save) with a check for a copy; back to its own with its symbol."""
+        if text == self.rest[0]:
+            self.show_state(*self.rest)
+        else:
+            self.show_state(text, "checkmark" if text == L.COPIED else self.rest[1])
+
+    def enterEvent(self, ev) -> None:
+        self.hovered = True
+        self.update()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev) -> None:
+        self.hovered = False
+        self.update()
+        super().leaveEvent(ev)
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(self.rect())
+        shape = rounded(r.adjusted(0.5, 0.5, -0.5, -0.5), (r.height() - 1) / 2)
+        if self.look == "pill":
+            p.fillPath(shape, theme.fill_soft())
+            p.setPen(QPen(theme.hairline(), 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(shape)
+            if self.isDown():
+                p.fillPath(shape, theme.content(0.08))
+            color = theme.content()
+        else:
+            if self.hovered or self.isDown():
+                p.fillPath(shape, theme.content(0.08 if self.isDown() else 0.05))
+            color = theme.content() if self.hovered else theme.content_dim()
+        if self.hasFocus():
+            ring = r.adjusted(1, 1, -1, -1)
+            p.setPen(QPen(theme.content(0.45), 2.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(rounded(ring, ring.height() / 2))
+        x = self.pad()
+        draw_icon(p, self.symbol, icon_rect(x + L.ACTION_ICON / 2, r.height() / 2, L.ACTION_ICON), color, "regular")
+        x += L.ACTION_ICON + L.ACTION_ICON_GAP
+        p.setPen(color)
+        theme.draw_text(p, QRectF(x, 0, r.width() - x, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        self.text(), self.font())
+        p.end()
+
+
+class TimeTag(QWidget):
+    """The turn's time beside the speaker's rename field (the field covers the one in the text):
+    dim, in the time's font, on the name's baseline."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.text = ""
+        self.baseline = 0.0
+        self.font_ = theme.digits_font(L.TIME_SIZE)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_text(self, text: str, baseline: float) -> None:
+        self.text, self.baseline = text, baseline
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(theme.content_dim())
+        theme.draw_text_at(p, 0.0, self.baseline, self.text, self.font_)
+        p.end()
+
+
 class SolidFieldBox(FieldBox):
     """A field box on the window's surface, so it hides what it is laid over (a name)."""
 
@@ -272,6 +380,7 @@ class TitleView(QWidget):
         super().__init__(parent)
         self.text = ""
         self.font_ = theme.serif_font(L.MEETING_TITLE_SIZE)
+        self.baseline: float | None = None  # set by the window to the rename field's own
         self.on_click = on_click
         self.hovered = False
         self.setCursor(Qt.CursorShape.IBeamCursor)
@@ -285,6 +394,10 @@ class TitleView(QWidget):
 
     def line_height(self) -> int:
         return math.ceil(QFontMetricsF(self.font_).height())
+
+    def bearing(self) -> float:
+        """How far right of its origin the title's first glyph's ink starts."""
+        return QFontMetricsF(self.font_).tightBoundingRect(self.text[0]).left() if self.text else 0.0
 
     def enterEvent(self, ev) -> None:
         self.hovered = True
@@ -314,7 +427,9 @@ class TitleView(QWidget):
             p.fillPath(rounded(QRectF(0, 0, w, self.height()), 6.0), theme.fill_soft())
         fm = QFontMetricsF(self.font_)
         p.setPen(theme.content())
-        theme.draw_text_at(p, pad, (self.height() - fm.height()) / 2 + fm.ascent(), shown, self.font_, room, shown != self.text)
+        # The first glyph's ink on the column's edge, pad in, as the date line's and the main action's.
+        baseline = self.baseline if self.baseline is not None else (self.height() - fm.height()) / 2 + fm.ascent()
+        theme.draw_text_at(p, pad - self.bearing(), baseline, shown, self.font_, room, shown != self.text)
         p.end()
 
 
@@ -332,10 +447,11 @@ class StateView(QWidget):
         self.bar.resize(round(L.STATE_BAR_W), 4)
         self.bar.hide()
         self.lines: list[str] = []
+        self.reserve = 0.0  # room kept under the lines for a button the window lays there
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-    def set_state(self, title: str, line: str, fraction: float | None = None) -> None:
-        self.title, self.line = title, line
+    def set_state(self, title: str, line: str, fraction: float | None = None, reserve: float = 0.0) -> None:
+        self.title, self.line, self.reserve = title, line, reserve
         self.bar.setVisible(fraction is not None)
         if fraction is not None:
             self.bar.set_fraction(fraction, animate=self.isVisible())
@@ -357,7 +473,12 @@ class StateView(QWidget):
             h += L.STATE_LINE_GAP + len(lines) * math.ceil(QFontMetricsF(self.line_font).height())
         if self.bar.isVisibleTo(self):
             h += L.STATE_BAR_GAP + self.bar.height()
-        return h, lines
+        return h + self.reserve, lines
+
+    def reserved_top(self) -> float:
+        """Where the reserved room starts, in the view."""
+        block, _ = self._block()
+        return self._top(block) + block - self.reserve
 
     def _top(self, block: float) -> float:
         return max(L.TOP, round((self.height() - block) * 0.42))  # a little above the middle
@@ -366,7 +487,8 @@ class StateView(QWidget):
         block, lines = self._block()
         self.lines = lines
         if self.bar.isVisibleTo(self):
-            self.bar.move(round((self.width() - self.bar.width()) / 2), round(self._top(block) + block - self.bar.height()))
+            self.bar.move(round((self.width() - self.bar.width()) / 2),
+                          round(self._top(block) + block - self.reserve - self.bar.height()))
 
     def paintEvent(self, ev) -> None:
         if not self.title:
@@ -527,14 +649,17 @@ class Transcript(QTextBrowser):
         block = self.cursorForPosition(self.press_pos).block()
         self.owner.edit_speaker(href.removeprefix("speaker:"), block.blockNumber())
 
-    def head_rect(self, block_number: int) -> QRectF:
-        """The first line of head block `block_number`, in viewport coordinates."""
+    def head_line(self, block_number: int) -> tuple[float, float, float, float, str] | None:
+        """Head block `block_number`'s first line in viewport coordinates: (the name's x, the
+        line's top, its baseline, the name and time's width, the time)."""
         block = self.document().findBlockByNumber(block_number)
         if not block.isValid() or not block.layout().lineCount():
-            return QRectF()
-        cursor = QTextCursor(block)
-        r = self.cursorRect(cursor)  # in the viewport, where the line's first glyph is drawn
-        return QRectF(r.x(), r.y(), block.layout().lineAt(0).naturalTextWidth(), r.height())
+            return None
+        line = block.layout().lineAt(0)
+        r = self.cursorRect(QTextCursor(block))  # in the viewport, where the line's first glyph is drawn
+        top = block.layout().position().y() + line.y() - self.verticalScrollBar().value()
+        time = block.text().rpartition(" ")[2]  # a name may have spaces, the time has none
+        return float(r.x()), top, top + line.ascent(), line.naturalTextWidth(), time
 
     def keyPressEvent(self, ev) -> None:
         if ev.matches(QKeySequence.StandardKey.Copy) and not self.textCursor().hasSelection():
@@ -642,13 +767,16 @@ class MeetingsWindow(LyssnaWindow):
     """`store` is the meetings store (store_mod.shared() in the app). `on_open_folder(id)`,
     when given, adds "Show in folder" to the "…" menu. `progress(id)`, when given, says how far
     the transcript of a meeting being written is (0..1, or None when unknown); it is read on
-    every poll. `now` is the clock for "Today" and "Yesterday" (for tests and previews)."""
+    every poll. `now` is the clock for "Today" and "Yesterday" (for tests and previews).
+    `on_start`, when given, puts a Start Meeting button under the empty window's message."""
 
     _confirm = HistoryWindow._confirm  # the system's own sheet on the Mac, a Qt dialog elsewhere
 
     def __init__(self, store: MeetingStore | None = None, on_open_folder: Callable[[str], None] | None = None, *,
-                 progress: Callable[[str], float | None] | None = None, now: Callable[[], datetime] | None = None):
+                 progress: Callable[[str], float | None] | None = None, now: Callable[[], datetime] | None = None,
+                 on_start: Callable[[], object] | None = None):
         super().__init__(L.WINDOW_TITLE)
+        self.on_start = on_start
         self.setWindowFlag(Qt.WindowType.WindowMinMaxButtonsHint, True)  # resizable and zoomable, as History is
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.store = store
@@ -747,9 +875,12 @@ class MeetingsWindow(LyssnaWindow):
                                        font=theme.serif_font(L.MEETING_TITLE_SIZE))
         self.title_box.hide()
         self.meta = Label("", self, size=L.META_SIZE, color=theme.content_dim)
-        self.copy_button = self._pill(L.COPY, self.copy_transcript)
-        self.ai_button = self._pill(L.COPY_AI, self.copy_for_ai)
-        self.export_button = self._pill(L.EXPORT, self.export)
+        # One main action in a pill; the other two quiet, so the row reads in order of use.
+        self.copy_button = ActionButton(L.COPY, "doc.on.doc", self, look="pill", clicked=self.copy_transcript,
+                                        widths_for=(L.COPIED,))
+        self.ai_button = ActionButton(L.COPY_AI, "doc.on.doc", self, clicked=self.copy_for_ai, widths_for=(L.COPIED,))
+        self.export_button = ActionButton(L.EXPORT, "square.and.arrow.up", self, clicked=self.export,
+                                          widths_for=(L.NOT_SAVED,))
         self.more_button = RowIcon("ellipsis", L.MORE_ICON, L.MORE, lambda: self.more_menu(self.more_button), self)
         self.rule = Hairline(self)
         self.transcript = Transcript(self, self)
@@ -757,17 +888,17 @@ class MeetingsWindow(LyssnaWindow):
         self.speaker_box = SolidFieldBox(self.transcript.viewport())
         self.speaker_field = InlineField(self.speaker_box, self.save_speaker, self.cancel_speaker,
                                          font=theme.ui_font(L.NAME_SIZE, "semibold"))
+        self.speaker_field.textChanged.connect(lambda _t: self._place_speaker_field())
+        self.speaker_time = TimeTag(self.transcript.viewport())
+        self.speaker_time.hide()
         self.speaker_box.hide()
+        self.start_button = PillButton(L.START, self, primary=True, clicked=self._start_meeting, focusable=True)
+        self.start_button.hide()
         self.transcript.verticalScrollBar().valueChanged.connect(lambda _v: self._place_speaker_field())
 
         find = QShortcut(QKeySequence.StandardKey.Find, self)
         find.activated.connect(self.focus_search)
         self.restyle()
-
-    def _pill(self, title: str, clicked: Callable[[], None]) -> PillButton:
-        b = PillButton(title, self, clicked=clicked, focusable=True)
-        b.setFixedSize(b.width(), round(L.ACTION_H))
-        return b
 
     def restyle(self) -> None:
         if not self.built:
@@ -825,7 +956,7 @@ class MeetingsWindow(LyssnaWindow):
 
     def _list_items(self) -> list[Item]:
         if not self._list:
-            return [ListNote(self.doc, L.EMPTY_SEARCH)] if self._any else []
+            return [ListNote(self.doc, L.EMPTY_SEARCH if self._any else L.EMPTY_LIST)]
         today = self.now().date()
         items: list[Item] = []
         last_day = None
@@ -879,10 +1010,13 @@ class MeetingsWindow(LyssnaWindow):
         self.more_button.setVisible(has and m.status in (DONE, FAILED))
         self.transcript.setVisible(done and bool(m.turns))
         self.state.setVisible(not (done and m.turns) and (has or not self._any))
+        starts = not has and not self._any and self.on_start is not None
+        self.start_button.setVisible(starts)
         if not has:
             self.transcript.clear_meeting()
             if not self._any:
-                self.state.set_state(L.EMPTY_TITLE, L.EMPTY_LINE)
+                self.state.set_state(L.EMPTY_TITLE, L.EMPTY_LINE if starts else L.EMPTY_MENU_LINE,
+                                     reserve=L.STATE_BUTTON_GAP + self.start_button.height() if starts else 0.0)
             self._layout()
             return
         self.title_view.set_text(m.title)
@@ -963,7 +1097,8 @@ class MeetingsWindow(LyssnaWindow):
         fh = self.search_field.sizeHint().height()
         text_x = 12.0 + 16.0 + 6.0  # the field's padding, the magnifier's box, the gap
         self.search_field.setGeometry(round(text_x), round((L.FIELD_H - fh) / 2), round(self.search_box.width() - text_x - 10), fh)
-        y += L.FIELD_H + L.FIELD_TO_LIST
+        # With no meetings at all there is no search, and the list's note comes up in its place.
+        y += L.FIELD_H + L.FIELD_TO_LIST if self._any else L.FIELD_H / 2 - L.HEADER_ABOVE - 8
         self.list_scroll.setGeometry(0, round(y), round(lw), round(max(0.0, h - y)))
         self.divider.setGeometry(round(lw), 0, 1, round(h))
         self._layout_list()
@@ -981,15 +1116,22 @@ class MeetingsWindow(LyssnaWindow):
         self.title_view.setGeometry(round(cx - L.TITLE_EDIT_PAD), round(y - 2), round(title_w + L.TITLE_EDIT_PAD), th)
         self.title_box.setGeometry(self.title_view.geometry())
         ffh = self.title_field.sizeHint().height()
-        self.title_field.setGeometry(round(L.TITLE_EDIT_PAD - 2), round((th - ffh) / 2), round(cw - 2), ffh)
+        # The field's text where the title's was: the same first glyph, on whole points (a field
+        # sits on whole points), and the line edit's own 2 pt text margin taken back.
+        fy = round((th - ffh) / 2)
+        self.title_field.setGeometry(round(L.TITLE_EDIT_PAD - 2 - self.title_view.bearing()), fy, round(cw - 2), ffh)
+        # The title's baseline where the field puts its text (QLineEdit: a 1 pt margin, then the
+        # line centred on whole points), so nothing moves when the rename opens.
+        fm = QFontMetrics(self.title_field.font())
+        self.title_view.baseline = fy + 1 + (ffh - 2 - fm.height() + 1) // 2 + QFontMetricsF(self.title_field.font()).ascent()
         y += th - 2 + L.TITLE_TO_META
         _, mh = self.meta.fit()
-        self.meta.move(round(cx - 2), round(y))
+        place(self.meta, cx - ink_left(self.meta.font(), self.meta.value()), y)  # its ink on the column's edge
         y += mh + L.META_TO_ACTIONS
-        x = cx
+        x = cx  # the main action's outline on the column's edge
         for b in (self.copy_button, self.ai_button, self.export_button):
             b.move(round(x), round(y))
-            x += b.width() + L.ACTION_GAP
+            x += b.width() + (L.ACTION_GAP if b.look != "quiet" else 0.0)
         if self.copy_button.isHidden():
             y = self.meta.y() + mh + L.ACTIONS_TO_RULE  # no actions: the rule comes up under the line
         else:
@@ -1001,6 +1143,10 @@ class MeetingsWindow(LyssnaWindow):
         self.transcript.setGeometry(round(px), round(body_y), round(pw), round(max(0.0, h - body_y)))
         self.transcript.set_column(cx - px, cw)
         self.state.setGeometry(round(px), round(body_y), round(pw), round(max(0.0, h - body_y)))
+        if not self.start_button.isHidden():
+            self.state._lay()
+            self.start_button.move(round(px + (pw - self.start_button.width()) / 2),
+                                   round(body_y + self.state.reserved_top() + L.STATE_BUTTON_GAP))
         self._place_speaker_field()
 
     def _layout_list(self) -> None:
@@ -1121,12 +1267,29 @@ class MeetingsWindow(LyssnaWindow):
     def _place_speaker_field(self) -> None:
         if self._editing_speaker is None:
             return
-        rect = self.transcript.head_rect(self._editing_speaker[1])
+        head = self.transcript.head_line(self._editing_speaker[1])
+        if head is None:
+            return
+        x, top, baseline, head_w, time = head
+        pad = L.SPEAKER_FIELD_PAD
+        font = self.speaker_field.font()
+        typed = theme.text_width(self.speaker_field.text(), font)
+        # As wide as the name and room to type, never narrower than the name and its time it covers.
+        w = min(L.SPEAKER_FIELD_MAX, max(L.SPEAKER_FIELD_MIN, pad + typed + L.SPEAKER_FIELD_ROOM, pad + head_w + pad))
         fh = L.SPEAKER_FIELD_H
-        pad = 8.0
-        self.speaker_box.setGeometry(round(rect.x() - pad), round(rect.center().y() - fh / 2), round(L.SPEAKER_FIELD_W), round(fh))
+        fm = QFontMetricsF(font)
+        box_y = round(baseline - fm.ascent() - (fh - fm.height()) / 2)  # the text's line centred in the box
+        self.speaker_box.setGeometry(round(x - pad), box_y, round(w), round(fh))
         h = self.speaker_field.sizeHint().height()
-        self.speaker_field.setGeometry(round(pad - 2), round((fh - h) / 2), round(L.SPEAKER_FIELD_W - pad - 6), h)
+        # The field's text on the name's own x and baseline: QLineEdit draws its text 2 pt in and
+        # its line centred in its height.
+        field_y = baseline - box_y - ((h - fm.height()) / 2 + fm.ascent())
+        self.speaker_field.setGeometry(round(x - 2) - round(x - pad), round(field_y), round(w - pad - 6), h)
+        # The time stays beside the field, on the name's baseline.
+        self.speaker_time.set_text(time, baseline - top)
+        tw = math.ceil(theme.text_width(time, self.speaker_time.font_)) + 2
+        self.speaker_time.setGeometry(round(x - pad + w + L.NAME_TO_TIME), round(top), tw, round(fh + 8))
+        self.speaker_time.setVisible(bool(time))
 
     def save_speaker(self) -> None:
         if self._editing_speaker is None:
@@ -1134,6 +1297,7 @@ class MeetingsWindow(LyssnaWindow):
         key, _block = self._editing_speaker
         self._editing_speaker = None
         self.speaker_box.hide()
+        self.speaker_time.hide()
         if self._meeting is not None:
             self._store().rename_speaker(self._meeting.id, key, self.speaker_field.text())
         self.transcript.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -1144,6 +1308,7 @@ class MeetingsWindow(LyssnaWindow):
             return
         self._editing_speaker = None
         self.speaker_box.hide()
+        self.speaker_time.hide()
         self.transcript.setFocus(Qt.FocusReason.OtherFocusReason)
         if self._dirty:
             self._show_selected(force=True)
@@ -1156,7 +1321,11 @@ class MeetingsWindow(LyssnaWindow):
 
     # -- actions -----------------------------------------------------------------------------
 
-    def _flash(self, button: PillButton, text: str, back: str, seconds: float = L.COPIED_FOR) -> None:
+    def _start_meeting(self) -> None:
+        if self.on_start is not None:
+            self.on_start()
+
+    def _flash(self, button: ActionButton, text: str, back: str, seconds: float = L.COPIED_FOR) -> None:
         button.retitle(text)
         later(seconds, lambda: button.retitle(back), button)
 
@@ -1357,7 +1526,7 @@ def _preview_store(*, meetings: bool = True, writing: bool = False) -> tuple[Mee
 def _preview_window(*, meetings: bool = True, writing: bool = False, width: float = L.W,
                     height: float = L.H) -> MeetingsWindow:
     store, now = _preview_store(meetings=meetings, writing=writing)
-    w = MeetingsWindow(store, on_open_folder=lambda _id: None, progress=lambda _id: 0.4, now=now)
+    w = MeetingsWindow(store, on_open_folder=lambda _id: None, progress=lambda _id: 0.4, now=now, on_start=lambda: None)
     w.prepare()
     w.resize(round(width), round(height))
     w._layout()

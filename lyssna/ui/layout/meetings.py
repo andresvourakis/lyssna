@@ -45,14 +45,21 @@ LIST_BOTTOM = 16.0
 
 # The meeting, on the right
 PANE_PAD = 44.0               # left and right of the meeting's column
-COLUMN_MAX = 680.0            # the column stops growing here, and centres
+READING_MAX = 540.0           # the transcript's lines stop growing here: about 80 characters of 14 pt
+INDENT = 18.0                 # the names and the transcript's text start this far into the column
+COLUMN_MAX = INDENT + READING_MAX  # the column stops growing here, on the left; the rest stays empty
 MEETING_TITLE_SIZE = 22.0     # serif
 TITLE_EDIT_PAD = 6.0          # the rename field's box reaches this far left of the title's text
 META_SIZE = 12.0
 TITLE_TO_META = 6.0
 META_TO_ACTIONS = 16.0
 ACTION_H = 28.0
-ACTION_GAP = 8.0
+ACTION_GAP = 8.0              # between the main action and the quiet ones
+ACTION_SIZE = 13.0
+ACTION_ICON = 12.0            # the symbol in front of an action's title
+ACTION_ICON_GAP = 6.0         # the symbol to the title
+ACTION_PILL_PAD = 14.0        # the main action's pill, in from each side
+ACTION_QUIET_PAD = 8.0        # a quiet action's hover tint, in from each side
 ACTIONS_TO_RULE = 20.0
 MORE_BTN = 28.0
 MORE_ICON = 14.0
@@ -65,8 +72,8 @@ TIME_SIZE = 12.0              # the time beside it, dim
 NAME_TO_TIME = 8.0            # the gap between the name and its time
 BODY_SIZE = 14.0
 BODY_LINE_H = 21.0            # 14 pt at 1.5: transcripts are read at length
-INDENT = 18.0                 # the name and the text start this far in
-RULE_X = 4.5                  # the thin rule on the text's left, and the dot over it, centred here
+RULE_X = 3.5                  # the thin rule on the text's left, and the dot over it, centred here:
+                              # the dot's left edge on the column's edge, under the title and buttons
 RULE_W = 1.5
 RULE_ALPHA = 0.30             # the rule is the speaker's colour at this alpha
 DOT_R = 3.5
@@ -76,7 +83,10 @@ SAME_SPEAKER_GAP = 10.0       # a speaker going on: no new name, a smaller gap
 HIT_ALPHA = 0.32              # a search hit's soft highlight (the find colour at this alpha)
 HIT_RGB = (0xF2, 0xC1, 0x4E)
 HITS_KEPT = 2000              # highlight at most this many hits
-SPEAKER_FIELD_W = 200.0
+SPEAKER_FIELD_MIN = 140.0     # the rename field: at least this wide...
+SPEAKER_FIELD_MAX = 280.0     # ...growing with the name to this
+SPEAKER_FIELD_ROOM = 24.0     # room to type past the name
+SPEAKER_FIELD_PAD = 6.0       # the box reaches this far left of the name (clear of the dot)
 SPEAKER_FIELD_H = 26.0
 FIELD_RADIUS = 10.0           # as the History window's fields
 
@@ -90,6 +100,7 @@ STATE_LINE_SIZE = 13.0
 STATE_LINE_GAP = 6.0
 STATE_BAR_W = 200.0
 STATE_BAR_GAP = 14.0
+STATE_BUTTON_GAP = 20.0       # the lines to the Start Meeting button
 
 # Behaviour
 POLL = 0.5                    # seconds between checks for changes while the window is open
@@ -149,7 +160,10 @@ WRITING = "Writing the transcript…"
 FAILED = "Could not be transcribed"
 
 EMPTY_TITLE = "No meetings yet"
-EMPTY_LINE = "To record one, choose Start Meeting in the Lyssna menu."
+EMPTY_LINE = "Record a call and get the transcript with who said what."
+EMPTY_MENU_LINE = "To record one, choose Start Meeting in the Lyssna menu."  # when there is no button
+EMPTY_LIST = "Your meetings appear here"
+START = "Start Meeting"
 EMPTY_SEARCH = "No meetings match."
 RECORDING_LINE = "The transcript is written when the meeting stops."
 WRITING_LINE = "This takes a few minutes. You can close this window."
@@ -223,8 +237,6 @@ def export_kind(path: str, chosen_filter: str = "") -> tuple[str, str]:
 
 def column(width: float) -> tuple[float, float]:
     """The meeting's column in a pane this wide: (left edge, width). PANE_PAD on each side, and
-    past COLUMN_MAX the column keeps that width and centres."""
-    inner = width - 2 * PANE_PAD
-    if inner > COLUMN_MAX:
-        return round((width - COLUMN_MAX) / 2), COLUMN_MAX
-    return PANE_PAD, max(1.0, inner)
+    past COLUMN_MAX the column keeps that width on the left, so the lines stay readable and the
+    header and the transcript share one left edge; the rest of the pane stays empty."""
+    return PANE_PAD, max(1.0, min(width - 2 * PANE_PAD, COLUMN_MAX))
