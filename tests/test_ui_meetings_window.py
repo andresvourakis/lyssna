@@ -1,0 +1,546 @@
+"""The Qt Meetings window (lyssna/ui/meetings_window.py), built offscreen and never shown: what it
+shows from the meetings store, and what its controls do. The store lives under the per-test
+temp dir; the clipboard, the "Copied" timer, the save dialog and the confirmation are faked."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence
+
+from lyssna.meeting.store import MeetingStore
+from lyssna.ui import meetings_window as MW
+from lyssna.ui.layout import meetings as L
+
+TZ = timezone(timedelta(hours=1))
+NOW = datetime(2026, 11, 28, 17, 0, tzinfo=TZ)
+TURNS = [
+    {"speaker": "s1", "start": 2.0, "end": 9.5, "text": "Shall we start with the budget?"},
+    {"speaker": "me", "start": 10.0, "end": 12.0, "text": "Yes, I have the numbers."},
+    {"speaker": "me", "start": 12.5, "end": 20.0, "text": "They are in the shared folder."},
+    {"speaker": "s2", "start": 65.0, "end": 70.0, "text": "Send them to me after."},
+]
+
+
+@pytest.fixture(autouse=True)
+def no_side_effects(qapp, monkeypatch):
+    """No real clipboard, no timers."""
+    copied = []
+    monkeypatch.setattr(MW, "copy_to_clipboard", copied.append)
+    monkeypatch.setattr(MW, "later", lambda delay, fn, context: None)
+    monkeypatch.setattr(MW, "time_label", lambda when: f"{when.astimezone(TZ):%H:%M}")
+    return copied
+
+
+class Clock:
+    def __init__(self):
+        self.t = NOW
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def store(tmp_path, clock):
+    return MeetingStore(directory=tmp_path / "meetings", now=clock)
+
+
+@pytest.fixture
+def make(qapp, store, clock):
+    made = []
+
+    def build(**kw):
+        w = MW.MeetingsWindow(store, now=clock, **kw)
+        made.append(w)
+        w.prepare()
+        return w
+
+    yield build
+    for w in made:
+        w.close()
+        w.deleteLater()
+
+
+def add(store, clock, title="Budget", when=None, turns=TURNS, seconds=34 * 60, status="done", speakers=None):
+    clock.t = when or NOW - timedelta(hours=1)
+    m = store.create(title)
+    store.update(m.id, seconds=seconds)
+    if status == "done":
+        store.finish(m.id, turns, speakers)
+    elif status == "failed":
+        store.fail(m.id, "The meeting's recording is missing.")
+    else:
+        store.update(m.id, status=status)
+    clock.t = NOW
+    return m.id
+
+
+def kinds(w):
+    return [i.kind for i in w.items]
+
+
+def list_texts(w):
+    return [s for i in w.items for s in i.texts()]
+
+
+def transcript(w) -> str:
+    return w.transcript.toPlainText()
+
+
+def key(w, k, mods=Qt.KeyboardModifier.NoModifier):
+    w.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, k, mods))
+
+
+# -- the list ------------------------------------------------------------------------------
+
+
+def test_builds_with_its_sizes_and_title(make):
+    w = make()
+    assert w.windowTitle() == "Lyssna Meetings"
+    assert (w.width(), w.height()) == (L.W, L.H)
+    assert (w.minimumWidth(), w.minimumHeight()) == (L.MIN_W, L.MIN_H)
+    assert w.maximumWidth() > L.W  # resizable
+    assert not w.isVisible()
+
+
+def test_empty_state(make):
+    w = make()
+    assert w.items == []
+    assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
+    assert not w.state.isHidden() and w.transcript.isHidden() and w.title_view.isHidden()
+    assert w.search_box.isHidden()
+
+
+def test_grouped_by_day_newest_first_with_status_words(make, store, clock):
+    add(store, clock, "Old one", NOW - timedelta(days=3), status="failed")
+    add(store, clock, "Yesterday's", NOW - timedelta(days=1))
+    add(store, clock, "Morning", NOW - timedelta(hours=6), seconds=90)
+    add(store, clock, "Being written", NOW - timedelta(hours=2), status="processing")
+    add(store, clock, "Live", NOW - timedelta(minutes=5), status="recording")
+    w = make()
+    assert kinds(w) == ["header", "meeting", "meeting", "meeting", "header", "meeting", "header", "meeting"]
+    assert list_texts(w) == [
+        "Today", "Live", "16:55 · Recording…", "Being written", "15:00 · Writing the transcript…",
+        "Morning", "11:00 · 2 min",
+        "Yesterday", "Yesterday's", "17:00 · 34 min",
+        "Wed 25 Nov", "Old one", "17:00 · Could not be transcribed",
+    ]
+
+
+def test_newest_is_selected_and_shown(make, store, clock):
+    add(store, clock, "Older", NOW - timedelta(days=1))
+    newest = add(store, clock, "Newest")
+    w = make()
+    assert w.selected_id() == newest
+    assert [r.selected for r in w.rows()] == [True, False]
+    assert w.title_view.text == "Newest"
+    assert w.meta.value() == "28 Nov 2026, 16:00 · 34 min · 3 speakers"
+    assert transcript(w).splitlines() == [
+        "Speaker 1 0:02", "Shall we start with the budget?",
+        "Me 0:10", "Yes, I have the numbers.", "They are in the shared folder.",  # a speaker going on: no new name
+        "Speaker 2 1:05", "Send them to me after.",
+    ]
+
+
+def test_clicking_a_row_and_the_arrow_keys_select(make, store, clock):
+    a = add(store, clock, "A", NOW - timedelta(hours=3))
+    b = add(store, clock, "B", NOW - timedelta(hours=2))
+    c = add(store, clock, "C", NOW - timedelta(hours=1))
+    w = make()
+    assert w.selected_id() == c
+    w.rows()[2].owner.select(a, focus_list=True)
+    assert w.selected_id() == a and w.title_view.text == "A"
+    key(w, Qt.Key.Key_Up)
+    assert w.selected_id() == b
+    key(w, Qt.Key.Key_Up)
+    key(w, Qt.Key.Key_Up)
+    assert w.selected_id() == c  # stops at the top
+    key(w, Qt.Key.Key_Down)
+    assert w.selected_id() == b
+    assert [r.selected for r in w.rows()] == [False, True, False]
+
+
+def test_show_meeting_selects_it_and_clears_a_search_that_hides_it(make, store, clock, monkeypatch):
+    a = add(store, clock, "Alpha", NOW - timedelta(hours=2))
+    add(store, clock, "Beta")
+    w = make()
+    monkeypatch.setattr(w, "show", lambda: None)
+    w.search_field.setText("beta")
+    w.show_meeting(a)
+    assert w.search_field.text() == ""
+    assert w.selected_id() == a and w.title_view.text == "Alpha"
+
+
+def test_states_of_a_meeting_not_done(make, store, clock):
+    rec = add(store, clock, "Live", status="recording")
+    w = make(progress=lambda mid: 0.4 if mid == proc else None)
+    assert w.state.texts() == [L.RECORDING, L.RECORDING_LINE]
+    assert w.transcript.isHidden() and w.copy_button.isHidden() and w.more_button.isHidden()
+    proc = add(store, clock, "Writing", NOW - timedelta(minutes=30), status="processing")
+    w._refresh()
+    w.select(proc)
+    assert w.state.texts() == ["Writing the transcript… 40%", L.WRITING_LINE]
+    assert not w.state.bar.isHidden() and w.state.bar.fraction == pytest.approx(0.4)
+    failed = add(store, clock, "Broken", NOW - timedelta(minutes=40), status="failed")
+    w._refresh()
+    w.select(failed)
+    assert w.state.texts() == [L.FAILED, "The meeting's recording is missing."]
+    assert not w.more_button.isHidden() and w.copy_button.isHidden()  # it can still be deleted
+    nobody = add(store, clock, "Silent", NOW - timedelta(minutes=50), turns=[])
+    w._refresh()
+    w.select(nobody)
+    assert w.state.texts() == [L.NOBODY_LINE]
+    assert rec
+
+
+def test_progress_is_read_on_every_poll(make, store, clock):
+    add(store, clock, "Writing", status="processing")
+    fraction = {"f": 0.1}
+    w = make(progress=lambda _id: fraction["f"])
+    assert w.state.title == "Writing the transcript… 10%"
+    fraction["f"] = 0.55
+    w.tick()
+    assert w.state.title == "Writing the transcript… 55%"
+
+
+# -- renaming ------------------------------------------------------------------------------
+
+
+def test_rename_the_meeting_in_place(make, store, clock):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.title_view.on_click()
+    assert not w.title_box.isHidden() and w.title_view.isHidden()
+    assert w.title_field.text() == "Budget"
+    w.title_field.setText("  Budget   review ")
+    w.title_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+    assert store.get(mid).title == "Budget review"
+    assert w.title_view.text == "Budget review" and w.rows()[0].title == "Budget review"
+    assert w.title_box.isHidden() and not w.title_view.isHidden()
+
+
+def test_escape_cancels_a_rename_and_keeps_the_window(make, store, clock):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.edit_title()
+    w.title_field.setText("Something else")
+    closed = []
+    w.close = lambda: closed.append(True)
+    w.title_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert store.get(mid).title == "Budget" and w.title_view.text == "Budget"
+    assert closed == []
+
+
+def test_an_empty_title_is_not_saved(make, store, clock):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.edit_title()
+    w.title_field.setText("   ")
+    w.save_title()
+    assert store.get(mid).title == "Budget"
+
+
+def test_rename_a_speaker_everywhere_and_reset(make, store, clock):
+    mid = add(store, clock, "Budget")
+    w = make()
+    head = w.transcript.heads["s1"]
+    w.edit_speaker("s1", head)
+    assert not w.speaker_box.isHidden()
+    assert w.speaker_field.text() == "Speaker 1"
+    w.speaker_field.setText("Maya")
+    w.speaker_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+    assert store.get(mid).speakers["s1"] == "Maya"
+    assert transcript(w).splitlines()[0] == "Maya 0:02"
+    assert w.speaker_box.isHidden()
+    w.edit_speaker("s1")
+    w.speaker_field.setText("")
+    w.save_speaker()
+    assert store.get(mid).speakers["s1"] == "Speaker 1"
+    assert transcript(w).splitlines()[0] == "Speaker 1 0:02"
+
+
+def test_escape_cancels_a_speaker_rename(make, store, clock):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.edit_speaker("s2")
+    w.speaker_field.setText("Jonas")
+    w.speaker_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert store.get(mid).speakers["s2"] == "Speaker 2"
+    assert w.speaker_box.isHidden()
+
+
+def test_names_are_links_to_their_speaker(make, store, clock):
+    add(store, clock, "Budget")
+    w = make()
+    doc = w.transcript.document()
+    hrefs = set()
+    block = doc.begin()
+    while block.isValid():
+        it = block.begin()
+        while not it.atEnd():
+            fmt = it.fragment().charFormat()
+            if fmt.isAnchor():
+                hrefs.add(fmt.anchorHref())
+            it += 1
+        block = block.next()
+    assert hrefs == {"speaker:s1", "speaker:me", "speaker:s2"}
+    edited = []
+    w.edit_speaker = lambda k, n=None: edited.append(k)
+    from PySide6.QtCore import QUrl
+
+    w.transcript._anchor(QUrl("speaker:s2"))
+    assert edited == ["s2"]
+
+
+# -- copy, export, delete ------------------------------------------------------------------
+
+
+def test_copy_transcript_and_copy_for_ai(make, store, clock, no_side_effects):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.copy_button.click()
+    assert no_side_effects == [store.export_text(mid)]
+    assert w.copy_button.text() == L.COPIED
+    w.ai_button.click()
+    assert no_side_effects[-1] == store.for_ai(mid)
+    assert no_side_effects[-1].startswith("Below is the transcript")
+    assert w.ai_button.text() == L.COPIED
+
+
+def test_copied_goes_back_after_a_moment(make, store, clock, monkeypatch):
+    add(store, clock, "Budget")
+    calls = []
+    monkeypatch.setattr(MW, "later", lambda delay, fn, context: calls.append((delay, fn)))
+    w = make()
+    w.copy_transcript()
+    assert calls and calls[0][0] == L.COPIED_FOR
+    calls[0][1]()
+    assert w.copy_button.text() == L.COPY
+
+
+def test_command_c_with_nothing_selected_copies_the_transcript(make, store, clock, no_side_effects):
+    mid = add(store, clock, "Budget")
+    w = make()
+    w.transcript.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier))
+    assert QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier).matches(QKeySequence.StandardKey.Copy)
+    assert no_side_effects == [store.export_text(mid)]
+    key(w, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert len(no_side_effects) == 2
+
+
+def test_command_c_with_a_selection_copies_only_that(make, store, clock, no_side_effects):
+    add(store, clock, "Budget")
+    w = make()
+    cursor = w.transcript.textCursor()
+    cursor.setPosition(0)
+    cursor.setPosition(5, cursor.MoveMode.KeepAnchor)
+    w.transcript.setTextCursor(cursor)
+    w.transcript.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier))
+    assert no_side_effects == []  # the text browser copied the selection itself
+
+
+@pytest.mark.parametrize("name, chosen, kind", [
+    ("notes.md", "", "markdown"),
+    ("notes.txt", "", "text"),
+    ("notes", L.EXPORT_FILTERS[1], "text"),
+    ("notes", L.EXPORT_FILTERS[0], "markdown"),
+])
+def test_export_writes_by_extension(make, store, clock, tmp_path, monkeypatch, name, chosen, kind):
+    mid = add(store, clock, "Q4: plan / budget?")
+    asked = []
+
+    def ask(parent, suggested):
+        asked.append(suggested)
+        return str(tmp_path / name), chosen
+
+    monkeypatch.setattr(MW, "ask_save_path", ask)
+    w = make()
+    w.export_button.click()
+    assert asked[0].endswith("Q4 plan budget.md")
+    written = list(tmp_path.glob("notes*"))
+    assert len(written) == 1
+    expected = store.export_markdown(mid) if kind == "markdown" else store.export_text(mid)
+    assert written[0].read_text(encoding="utf-8") == expected
+    assert written[0].suffix == (".md" if kind == "markdown" else ".txt")
+
+
+def test_export_cancelled_writes_nothing(make, store, clock, tmp_path, monkeypatch):
+    add(store, clock)
+    monkeypatch.setattr(MW, "ask_save_path", lambda parent, suggested: ("", ""))
+    w = make()
+    w.export()
+    assert list(tmp_path.glob("*.md")) == []
+
+
+def test_export_that_fails_says_so(make, store, clock, tmp_path, monkeypatch):
+    add(store, clock)
+    monkeypatch.setattr(MW, "ask_save_path", lambda parent, suggested: (str(tmp_path / "no" / "such" / "x.md"), ""))
+    w = make()
+    w.export()
+    assert w.export_button.text() == L.NOT_SAVED
+
+
+def test_delete_asks_first_then_selects_the_next(make, store, clock):
+    a = add(store, clock, "A", NOW - timedelta(hours=3))
+    b = add(store, clock, "B", NOW - timedelta(hours=2))
+    c = add(store, clock, "C", NOW - timedelta(hours=1))
+    w = make()
+    w.select(b)
+    asked = []
+    w._confirm = lambda message, info, ok, then: asked.append((message, info, ok, then))
+    rows = w._more_rows()
+    assert [t for t, _ in rows] == [L.DELETE]
+    rows[0][1]()
+    assert asked[0][:3] == ("Delete this meeting?", "The transcript is removed from this computer.", "Delete")
+    assert store.get(b) is not None  # nothing yet
+    asked[0][3]()
+    assert store.get(b) is None
+    assert w.selected_id() == a  # the next one down
+    assert [r.title for r in w.rows()] == ["C", "A"]
+    assert c
+
+
+def test_deleting_the_last_meeting_shows_the_empty_state(make, store, clock):
+    add(store, clock)
+    w = make()
+    w._confirm = lambda message, info, ok, then: then()
+    w.delete_meeting()
+    assert w.items == [] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
+
+
+def test_open_folder_is_offered_when_the_app_gives_it(make, store, clock):
+    mid = add(store, clock)
+    opened = []
+    w = make(on_open_folder=opened.append)
+    rows = w._more_rows()
+    assert [t for t, _ in rows] == [L.OPEN_FOLDER, L.DELETE]
+    rows[0][1]()
+    assert opened == [mid]
+    menu = w._more_menu()
+    assert [a.text() for a in menu.actions()] == [L.OPEN_FOLDER, L.DELETE]
+
+
+# -- search --------------------------------------------------------------------------------
+
+
+def test_search_filters_and_highlights(make, store, clock):
+    add(store, clock, "Hiring", NOW - timedelta(hours=3),
+        turns=[{"speaker": "s1", "start": 1.0, "end": 2.0, "text": "We hire two people."}])
+    budget = add(store, clock, "Budget", NOW - timedelta(hours=2))
+    w = make()
+    w.search_field.setText("NUMBERS")
+    assert [r.title for r in w.rows()] == ["Budget"]
+    assert w.selected_id() == budget
+    hits = w.transcript.extraSelections()
+    assert len(hits) == 1 and hits[0].cursor.selectedText().lower() == "numbers"
+    w.search_field.setText("")
+    assert len(w.rows()) == 2
+    assert w.transcript.extraSelections() == []
+
+
+def test_search_with_no_hits(make, store, clock):
+    add(store, clock)
+    w = make()
+    w.search_field.setText("nothing like it")
+    assert kinds(w) == ["empty"] and list_texts(w) == [L.EMPTY_SEARCH]
+    assert w.selected_id() is None
+    assert w.title_view.isHidden() and w.transcript.isHidden() and w.state.isHidden()
+    assert not w.search_box.isHidden()
+
+
+def test_find_shortcut_focuses_search(make, store, clock):
+    add(store, clock)
+    w = make()
+    w.search_field.setText("abc")
+    w.focus_search()
+    assert w.search_field.selectedText() == "abc"
+
+
+# -- live updates --------------------------------------------------------------------------
+
+
+def test_live_refresh_keeps_the_selection_and_the_scroll(make, store, clock):
+    long_turns = [{"speaker": f"s{i % 3 + 1}", "start": i * 5.0, "end": i * 5.0 + 4, "text": "Words that go on. " * 12}
+                  for i in range(120)]
+    older = add(store, clock, "Long", NOW - timedelta(hours=2), turns=long_turns)
+    add(store, clock, "Short", NOW - timedelta(hours=1))
+    w = make()
+    w.select(older)
+    bar = w.transcript.verticalScrollBar()
+    assert bar.maximum() > 1000
+    bar.setValue(900)
+    add(store, clock, "Newer still", NOW - timedelta(minutes=10))
+    w.tick()
+    assert [r.title for r in w.rows()] == ["Newer still", "Short", "Long"]
+    assert w.selected_id() == older
+    assert bar.value() == 900  # the transcript was not even redrawn
+    store.rename_speaker(older, "s2", "Jonas")
+    w.tick()
+    assert "Jonas" in transcript(w)
+    assert bar.value() == 900  # redrawn, at the same place
+
+
+def test_a_meeting_that_finishes_while_shown_gets_its_transcript(make, store, clock):
+    clock.t = NOW - timedelta(minutes=40)
+    m = store.create("Live")
+    store.update(m.id, status="processing", seconds=600)
+    clock.t = NOW
+    w = make()
+    assert w.transcript.isHidden()
+    store.finish(m.id, TURNS)
+    w.tick()
+    assert not w.transcript.isHidden() and "Send them to me after." in transcript(w)
+    assert not w.copy_button.isHidden()
+
+
+def test_a_change_while_a_speaker_is_renamed_waits(make, store, clock):
+    mid = add(store, clock)
+    w = make()
+    w.edit_speaker("s1")
+    w.speaker_field.setText("Maya")
+    store.rename(mid, "Renamed elsewhere")
+    w.tick()
+    assert not w.speaker_box.isHidden() and w.speaker_field.text() == "Maya"  # not swept away
+    w.save_speaker()
+    assert w.title_view.text == "Renamed elsewhere" and store.get(mid).speakers["s1"] == "Maya"
+
+
+def test_scheme_change_redraws_the_transcript(make, store, clock):
+    from lyssna.ui import theme
+
+    add(store, clock)
+    w = make()
+    before = w.transcript.document()
+    theme.set_scheme("dark")
+    try:
+        w._scheme_changed()
+        assert w.transcript.document() is not before
+        assert "Send them to me after." in transcript(w)
+    finally:
+        theme.set_scheme(None)
+
+
+def test_a_long_meeting_opens_quickly(make, store, clock):
+    import time
+
+    turns = [{"speaker": ("me", "s1", "s2", "s3")[i % 4], "start": i * 4.8, "end": i * 4.8 + 4,
+              "text": "We should look at the numbers again before we ship this. " * (1 + i % 4)} for i in range(1500)]
+    add(store, clock, "Two hours", seconds=7200, turns=turns)
+    t0 = time.perf_counter()
+    w = make()
+    elapsed = time.perf_counter() - t0
+    assert w.transcript.document().blockCount() >= 1500
+    assert elapsed < 3.0  # about a quarter of a second on a recent Mac; generous for slow CI
+
+
+def test_previews_build(qapp):
+    for name, factory in MW.PREVIEWS.items():
+        widget = factory()
+        assert widget.width() > 0, name
+        widget.close()
+        widget.deleteLater()
