@@ -627,6 +627,50 @@ def test_no_globe_line_without_a_globe_key(make, ctl):
     assert w.dicon1.done and w.tab_dictate.status == "1 step left"  # the microphone alone decides
 
 
+# -- Dictate: the computer's sound, for meetings ---------------------------------------------
+
+
+def test_the_computer_sound_row_follows_its_permission_and_is_not_a_step(mac, ctl, monkeypatch):
+    from lyssna.ui.layout.setup import COMPUTER_SOUND_ALLOWED, COMPUTER_SOUND_ASK, COMPUTER_SOUND_OFF
+
+    asked, opened = [], []
+    sound = ["undetermined"]
+    monkeypatch.setattr(ctl, "computer_sound_status", lambda: sound[0])
+    monkeypatch.setattr(ctl, "request_computer_sound", lambda: asked.append(1))
+    monkeypatch.setattr(host, "open_target", opened.append)
+    monkeypatch.setattr(host, "SYSAUDIO_SETTINGS_URL", "x-apple.systempreferences:audio-capture")
+    mac._globe = "nothing"
+    refresh(mac)
+    left = mac._left
+    assert shown(mac.sound_row) and mac.sound_row.label.value() == COMPUTER_SOUND_ASK and not mac.sound_row.done
+    assert shown(mac.sound_allow) and not shown(mac.sound_settings)
+    assert mac.sound_row.y() > mac.globe_row.y() and mac.sound_row.y() < mac.dsep1.y()
+    mac.sound_allow.click()
+    refresh(mac)
+    assert asked == [1]
+    # The answer cannot always be read back: still undetermined after asking, Settings is offered.
+    assert shown(mac.sound_settings) and not shown(mac.sound_allow)
+    sound[0] = "denied"
+    refresh(mac)
+    assert mac.sound_row.label.value() == COMPUTER_SOUND_OFF and shown(mac.sound_settings)
+    mac.sound_settings.click()
+    assert opened == ["x-apple.systempreferences:audio-capture"]
+    sound[0] = "granted"
+    refresh(mac)
+    assert mac.sound_row.label.value() == COMPUTER_SOUND_ALLOWED and mac.sound_row.done
+    assert not shown(mac.sound_allow) and not shown(mac.sound_settings)
+    assert mac._left == left  # never one of the steps left to do
+
+
+def test_no_computer_sound_row_where_it_cannot_be_recorded(make, ctl, monkeypatch):
+    from lyssna.ui.setup_window import DICTATE
+
+    monkeypatch.setattr(ctl, "computer_sound_status", lambda: "unavailable")  # Windows, or a Mac before 14.2
+    w = make("pc")
+    w._select_tab(DICTATE)
+    assert not shown(w.sound_row) and not shown(w.sound_allow) and not shown(w.sound_settings)
+
+
 # -- Dictate: Engine ---------------------------------------------------------------------------
 
 

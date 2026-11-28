@@ -6,7 +6,9 @@ behind a switch in the header:
              2  Voice        the free voice on this computer (download, progress, ready)
                              or the user's own API key (engine, Get a key, Save)
              3  Try it       the speak shortcut and a Read a Sample button
-    Dictate  1  Permission   microphone access and, on a Globe key, its system setting
+    Dictate  1  Permission   microphone access and, on a Globe key, its system setting; where the
+                             computer's sound can be recorded (meetings, on the Mac), that
+                             permission too, which is not counted as a step left to do
              2  Engine       the speech models on this computer (download, progress, ready)
                              or the user's own OpenAI and Anthropic keys (Get a key, Save)
              3  Try it       the dictation keys (and the double tap, where it is on)
@@ -60,6 +62,9 @@ from .layout.setup import (
     CARD_PAD,
     CARD_R,
     CARD_X,
+    COMPUTER_SOUND_ALLOWED,
+    COMPUTER_SOUND_ASK,
+    COMPUTER_SOUND_OFF,
     DICTATE,
     DICTATION_KEY_ENGINES,
     DICTATION_KEYS,
@@ -984,6 +989,12 @@ class SetupWindow(LyssnaWindow):
         self.mic_settings = _pill("Open Settings", c, self.on_open_microphone_settings, min_w=False)
         self.globe_row = StatusRow("", c, done=False)
         self.globe_settings = _pill("Open Keyboard Settings", c, self.on_open_keyboard_settings, min_w=False)
+        # The computer's sound, for meetings: only where it can be recorded (host.sysaudio says
+        # "unavailable" elsewhere), and not one of the steps the footer counts.
+        self.sound_row = StatusRow("", c, done=False)
+        self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
+        self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
+        self._sound_asked = False  # Allow was clicked: the answer can't always be read back, so offer Settings next
         self.dsep1 = Hairline(c)
 
         # Dictate 2: Engine
@@ -1234,6 +1245,13 @@ class SetupWindow(LyssnaWindow):
                 self.globe_row.set("Globe key set to Do Nothing", True)
             else:
                 self.globe_row.set("Set “Press Globe key to” to Do Nothing", False)
+        sound = ctl.computer_sound_status()
+        if sound == "granted":
+            self.sound_row.set(COMPUTER_SOUND_ALLOWED, True)
+        elif sound == "denied":
+            self.sound_row.set(COMPUTER_SOUND_OFF, False)
+        elif sound != "unavailable":  # "undetermined": best effort, so worded as not allowed yet
+            self.sound_row.set(COMPUTER_SOUND_ASK, False)
 
         local_only = ctl.local_only()
         if (local_only or not self._dictation_online_allowed()) and self.dict_online.isChecked():
@@ -1281,7 +1299,8 @@ class SetupWindow(LyssnaWindow):
         self.dicon3.set_done(False)
         return (mic, on_globe, globe_ok, local_only or not self._dictation_online_allowed(), local_chosen,
                 progress is not None, ready, error, can_run, tuple(texts), self.dict_local_note.value(),
-                self.mic_row.label.value(), tuple(self.free_keys.labels), self.dict_download.text(), self._double_tap())
+                self.mic_row.label.value(), tuple(self.free_keys.labels), self.dict_download.text(), self._double_tap(),
+                sound, self._sound_asked)
 
     def _in_use(self, name: str) -> bool:
         if name in transcribers.REGISTRY:
@@ -1503,6 +1522,11 @@ class SetupWindow(LyssnaWindow):
         y = check(self.mic_row, {"undetermined": self.mic_allow, "denied": self.mic_settings}.get(mic), y)
         if on_globe:
             y = check(self.globe_row, None if globe_ok else self.globe_settings, y + 10)
+        sound, sound_asked = state[15:17]
+        if sound != "unavailable":
+            pill = {"undetermined": self.sound_settings if sound_asked else self.sound_allow,
+                    "denied": self.sound_settings}.get(sound)
+            y = check(self.sound_row, pill, y + 10)
         y = self._sep(self.dsep1, y)
 
         # 2 Engine: two option cards
@@ -1665,6 +1689,14 @@ class SetupWindow(LyssnaWindow):
     def on_open_microphone_settings(self) -> None:
         host.open_target(host.MIC_SETTINGS_URL)
 
+    def on_allow_computer_sound(self) -> None:
+        self.ctl.request_computer_sound()  # the system asks once; the next ticks show the answer
+        self._sound_asked = True
+
+    def on_open_computer_sound_settings(self) -> None:
+        if host.SYSAUDIO_SETTINGS_URL:
+            host.open_target(host.SYSAUDIO_SETTINGS_URL)
+
     def on_open_keyboard_settings(self) -> None:
         if host.KEYBOARD_SETTINGS_URL:
             host.open_target(host.KEYBOARD_SETTINGS_URL)
@@ -1782,7 +1814,7 @@ class _FakeController:
     def __init__(self, *, provider: str = "kokoro", ready: bool = False, progress: float | None = None,
                  keys: tuple[str, ...] = (), local_only: bool = False, mic: str = "granted", models: bool = False,
                  dict_progress: float | None = None, dict_keys: tuple[str, ...] = (), online: bool = False,
-                 hotkey: str = "fn", double_tap: bool | None = None):
+                 hotkey: str = "fn", double_tap: bool | None = None, sound: str = "unavailable"):
         dictation = {"transcriber": "openai" if online else "parakeet", "cleaner": "haiku" if online else "s1-mini",
                      "cleanup": True, "hotkey": hotkey, "hands_free": "space",
                      **({} if double_tap is None else {"double_tap": double_tap})}
@@ -1792,6 +1824,7 @@ class _FakeController:
         self.keys = set(keys)
         self._local_only = local_only
         self.mic = mic
+        self.sound = sound
         self.models = models
         self.dict_progress = dict_progress
         self.dict_keys = set(dict_keys)
@@ -1821,6 +1854,12 @@ class _FakeController:
 
     def request_microphone(self) -> None:
         self.mic = "granted"
+
+    def computer_sound_status(self) -> str:
+        return self.sound
+
+    def request_computer_sound(self) -> None:
+        self.sound = "granted"
 
     def local_dictation_models(self) -> list:
         from ..dictation import models
@@ -1944,6 +1983,11 @@ PREVIEWS = {
     "setup.dictate.online": lambda: _preview(_FakeController(ready=True, models=True, online=True, dict_keys=("openai",)),
                                              system="mac", dictation="haiku", dict_saving=1),
     "setup.dictate.local-only": lambda: _preview(_FakeController(ready=True, local_only=True), system="mac", tab=DICTATE),
+    # Dictate on a Mac that can record its sound for meetings
+    "setup.dictate.sound-undetermined": lambda: _preview(_FakeController(**_DONE, sound="undetermined"), system="mac",
+                                                         tab=DICTATE),
+    "setup.dictate.sound-denied": lambda: _preview(_FakeController(**_DONE, sound="denied"), system="mac", tab=DICTATE),
+    "setup.dictate.sound-granted": lambda: _preview(_FakeController(**_DONE, sound="granted"), system="mac", tab=DICTATE),
     # Dictate on a PC: no Globe key row, the PC's key names
     "setup.pc.dictate": lambda: _preview(_FakeController(ready=True, mic="undetermined", hotkey="right_control"),
                                          tab=DICTATE),
