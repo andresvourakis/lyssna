@@ -63,6 +63,9 @@ MIC_SETTINGS_URL = (
     "ms-settings:privacy-microphone" if IS_WINDOWS
     else "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
 )
+# Where the user allows Lyssna to record the computer's sound ("System Audio Recording Only", in
+# Privacy & Security > Screen & System Audio Recording). Windows asks nothing for it.
+SYSAUDIO_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
 KEYBOARD_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
 ACCESSIBILITY_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 
@@ -121,6 +124,7 @@ MODULES: dict[str, tuple[str | None, str | None]] = {
     "statusbar": ("lyssna.mac.statusbar", "lyssna.win.statusbar"),  # the menu bar or tray item: title, icon, headers, shortcuts
     "appearance": ("lyssna.mac.appearance", "lyssna.win.appearance"),  # the fonts, their tracking, reduce_motion()
     "mic": ("lyssna.mac.mic", "lyssna.win.mic"),                # the microphone and its permission
+    "sysaudio": ("lyssna.mac.sysaudio", "lyssna.win.sysaudio"),  # the computer's sound (meetings), its permission, AVAILABLE
     "insert": ("lyssna.mac.insert", "lyssna.win.insert"),       # the paste pieces dictation uses
     "field_probe": ("lyssna.mac.fieldprobe", "lyssna.win.fieldprobe"),  # FieldProbe: reads the text field a dictation went into
     "pushtotalk": ("lyssna.mac.pushtotalk", "lyssna.win.pushtotalk"),  # attach(): the dictation key, hold to talk

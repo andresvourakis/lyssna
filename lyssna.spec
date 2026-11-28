@@ -110,6 +110,10 @@ app = BUNDLE(
         "LSMinimumSystemVersion": "13.0" if os.environ.get("LYSSNA_ARCH") == "x86_64" else "14.0",
         "LSApplicationCategoryType": "public.app-category.utilities",
         "NSMicrophoneUsageDescription":
-            "Lyssna listens to the microphone only while you dictate, to turn your speech into text.",
+            "Lyssna listens to the microphone only while you dictate or record a meeting, to turn your speech into text.",
+        # macOS shows this when Lyssna first records the computer's sound (lyssna/mac/sysaudio.py).
+        # Without it the system refuses System Audio Recording without asking.
+        "NSAudioCaptureUsageDescription":
+            "Lyssna records the computer's sound only while you record a meeting, so the transcript includes what the other people say.",
     },
 )

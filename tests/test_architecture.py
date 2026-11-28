@@ -272,3 +272,12 @@ def test_the_typing_and_field_probe_twins_match():
         {"text_target", "put_text", "snapshot", "restore_unless_changed", "paste"}, {})
     assert _public("lyssna.mac.fieldprobe") == _public("lyssna.win.fieldprobe") == (
         set(), {"FieldProbe": {"focused", "value", "same", "front_pid"}})
+
+
+def test_the_computer_sound_twins_match():
+    """The meeting recorder sees the same computer-sound input on both systems, in the
+    microphone's shape: status(), request(), AVAILABLE and an EngineInput that opens and closes."""
+    assert _public("lyssna.mac.sysaudio") == _public("lyssna.win.sysaudio") == (
+        {"status", "request"}, {"EngineInput": {"open", "close"}})
+    for module in ("lyssna.mac.sysaudio", "lyssna.win.sysaudio"):
+        assert "AVAILABLE" in _defined(module), module
