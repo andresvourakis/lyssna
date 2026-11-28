@@ -157,14 +157,14 @@ def lyssna(make_app):
     return make_app()
 
 
-def test_the_nine_hotkeys_are_bound_to_the_controller(lyssna):
+def test_the_ten_hotkeys_are_bound_to_the_controller(lyssna):
     hk = lyssna.ctl.cfg["hotkeys"]
     ctl = lyssna.ctl
     want = {"speak": lyssna._speak_from_hotkey, "pause": ctl.toggle_pause, "stop": ctl.stop, "next": ctl.next,
             "prev": ctl.prev, "faster": ctl.faster, "slower": ctl.slower, "button": lyssna._toggle_button_from_hotkey,
-            "paste_last": ctl.paste_last}
+            "paste_last": ctl.paste_last, "meeting": ctl.meeting_toggle}
     bound = lyssna.keyboard.bound
-    assert len(bound) == 9
+    assert len(bound) == 10
     for action, fn in want.items():
         assert bound[hk[action]] == fn, action
     assert lyssna.keyboard.on_any_key == lyssna._dismiss_button
@@ -175,7 +175,7 @@ def test_a_bad_hotkey_is_logged_and_skipped(make_app, caplog):
     assert template != config.TEMPLATE
     a = make_app(template=template)
     assert "bad hotkey for speak" in caplog.text
-    assert len(a.keyboard.bound) == 8 and "ctrl+alt+nosuchkey" not in a.keyboard.bound
+    assert len(a.keyboard.bound) == 9 and "ctrl+alt+nosuchkey" not in a.keyboard.bound
 
 
 def test_the_speak_hotkey_dismisses_the_play_button(lyssna, monkeypatch):
@@ -344,7 +344,7 @@ def test_a_bad_dictation_key_is_logged_and_toasted_and_the_app_still_starts(make
     [(text, seconds)] = toasts
     assert "nosuchkey" in text and seconds == 8.0
     assert a.ctl.push_to_talk is None and a.keyboard.push_to_talk is None
-    assert a.taps_ok is True and len(a.keyboard.bound) == 9  # everything else runs as usual
+    assert a.taps_ok is True and len(a.keyboard.bound) == 10  # everything else runs as usual
     assert (1.0, a._welcome_once) in a.deferred
 
 
@@ -515,3 +515,106 @@ def test_losing_the_pipe_race_counts_as_a_second_launch(make_app, monkeypatch):
     a.run()
     assert sent == [{"cmd": "ui", "show": "setup"}]
     assert a._shut is True
+
+
+# -- meetings ------------------------------------------------------------------------------------
+
+
+def test_meeting_status_reaches_the_indicator_on_the_main_thread(lyssna, monkeypatch):
+    seen = []
+    monkeypatch.setattr(lyssna.meeting_indicator, "update", lambda st: seen.append((st.state, threading.current_thread())))
+    threading.Thread(target=lyssna.ctl.meeting._emit).start()  # observers are called on any thread
+    pump(lambda: seen)
+    assert seen == [("idle", threading.main_thread())]
+    assert lyssna.meeting_indicator.on_stop == lyssna.ctl.meeting_stop
+    assert lyssna.meeting_indicator.on_open == lyssna.show_meetings
+
+
+def test_the_first_meeting_shows_the_reminder_on_the_main_thread(lyssna, monkeypatch):
+    shown = []
+    monkeypatch.setattr(lyssna, "show_meeting_consent", lambda start: shown.append(threading.current_thread()))
+    threading.Thread(target=lambda: lyssna.ctl.on_meeting_consent(lambda: True)).start()
+    pump(lambda: shown)
+    assert shown == [threading.main_thread()]
+
+
+def test_the_reminder_window_starts_the_meeting(lyssna):
+    started = []
+    lyssna.show_meeting_consent(lambda: started.append(1))
+    w = lyssna.consent_window
+    assert w.isVisible()
+    w.start_button.click()
+    assert started == [1] and not w.isVisible()
+    w.deleteLater()
+
+
+def test_a_toast_goes_beside_the_pill_and_the_meeting_indicator(lyssna, monkeypatch):
+    from lyssna.ui.layout.meeting_indicator import toast_anchor
+
+    shown = []
+    monkeypatch.setattr(lyssna.toast, "present", lambda notice, screen=None, anchor=None: shown.append(anchor))
+    monkeypatch.setattr(lyssna.mini_player, "visible", lambda: True)
+    anchor = ((600.0, 0.0, 80.0, 12.0), "bottom")
+    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: anchor)
+    ind = lyssna.meeting_indicator
+    monkeypatch.setattr(ind, "visible", lambda: True)
+    ind.kind = "recording"
+    monkeypatch.setattr(ind, "frame_mac", lambda: (760.0, 28.0, 120.0, 44.0))
+    lyssna.ctl.toast(Notice("Hello"))
+    pump(lambda: shown)
+    assert shown == [toast_anchor((760.0, 28.0, 120.0, 44.0), anchor)]
+    ind.kind = None
+
+
+def test_the_indicator_follows_the_pill(lyssna, monkeypatch):
+    assert lyssna._pill_spot() == (None, None, None) or lyssna.mini_player.visible()
+    monkeypatch.setattr(lyssna.mini_player, "visible", lambda: True)
+    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: None)
+    monkeypatch.setattr(lyssna.mini_player, "frame_mac", lambda: (1.0, 2.0, 3.0, 4.0))
+    assert lyssna._pill_spot()[1:] == (None, (1.0, 2.0, 3.0, 4.0))  # the reading card: avoided, not followed
+    anchor = ((6.0, 400.0, 34.0, 118.0), "left")
+    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: anchor)
+    assert lyssna._pill_spot()[1:] == (anchor, None)
+
+
+def test_the_meetings_window_says_so_while_it_is_not_built(lyssna, monkeypatch):
+    import sys
+
+    from lyssna import app as app_mod
+
+    monkeypatch.setitem(sys.modules, "lyssna.ui.meetings_window", None)  # importing it fails
+    toasts = []
+    monkeypatch.setattr(Controller, "toast", lambda self, notice: toasts.append(notice.text))
+    lyssna.show_meetings()
+    assert toasts == [app_mod.MEETINGS_MISSING] and lyssna.meetings_window is None
+
+
+def test_the_meetings_window_opens_on_the_shared_store_and_the_meeting(lyssna, monkeypatch):
+    import sys
+    import types
+
+    from lyssna.meeting import store as meeting_store
+
+    class FakeWindow:
+        def __init__(self, store):
+            self.store, self.shown, self.selected = store, 0, []
+
+        def show(self):
+            self.shown += 1
+
+        def select(self, meeting_id):
+            self.selected.append(meeting_id)
+
+    monkeypatch.setitem(sys.modules, "lyssna.ui.meetings_window", types.SimpleNamespace(MeetingsWindow=FakeWindow))
+    lyssna.show_meetings()
+    lyssna.show_meetings("m1")
+    w = lyssna.meetings_window
+    assert w.store is meeting_store.shared() and w.shown == 2 and w.selected == ["m1"]
+    lyssna.meetings_window = None
+
+
+def test_the_meeting_hotkey_and_the_ui_reply(lyssna):
+    assert lyssna.keyboard.bound[lyssna.ctl.cfg["hotkeys"]["meeting"]] == lyssna.ctl.meeting_toggle
+    assert lyssna.tray.on_meetings == lyssna.show_meetings
+    reply = lyssna.ctl.dispatch({"cmd": "ui"})
+    assert reply["meeting_indicator"] is None

@@ -19,6 +19,8 @@ What differs from the Mac's legacy wiring, and why:
     builds lyssna.mac.pushtotalk.PushToTalk by hand).
   * Shutdown also runs on Ctrl+C in a console, on Windows session end and when Qt quits, once,
     and cancels the deferred calls still waiting, so none fires after Qt is gone.
+  * Meetings (new here, not in the legacy app): the meeting hotkey and menu rows, the indicator
+    beside the pill, the consent reminder before the first meeting, and the Meetings window.
 
 On a Mac host hands out the Mac taps, capture and player, which have the same public surface
 (the taps start on the main thread, and their points are already Qt logical, which the
@@ -48,10 +50,11 @@ from .selection import SelectionWatcher
 log = logging.getLogger("lyssna.app")
 
 SHOW_REQUEST = {"cmd": "ui", "show": "setup"}  # what a second launch sends the running copy
-HOTKEY_ACTIONS = ("speak", "pause", "stop", "next", "prev", "faster", "slower", "button", "paste_last")
+HOTKEY_ACTIONS = ("speak", "pause", "stop", "next", "prev", "faster", "slower", "button", "paste_last", "meeting")
 DICTATION_PIECES = ("mic", "insert", "field_probe", "pushtotalk")  # the host modules dictation needs
 SCREEN_SETTLE_MS = 300  # screen signals come in bursts; re-place once they stop
 SIGNAL_POLL_MS = 250  # how often Python gets to run, so Ctrl+C is seen while Qt waits
+MEETINGS_MISSING = "The Meetings window is not in this version yet."
 
 
 # PySide6 and the Qt interface are imported where they are used, not at the top: host imports
@@ -90,6 +93,7 @@ class LyssnaApp:
     fakes."""
 
     def __init__(self, instance=None, *, events=None, capture=None, control_server=None):
+        from .ui.meeting_indicator import MeetingIndicator
         from .ui.mini_player import MiniPlayer
         from .ui.selection_button import SelectionButton
         from .ui.toast import Tip, Toast
@@ -146,6 +150,15 @@ class LyssnaApp:
         self.toast = Toast()
         # Always queued, never inline, as on the Mac.
         self.ctl.subscribe_toast(lambda notice: queued(self._present_toast, notice))
+        # Meetings: the indicator beside the pill, the consent reminder, copying the chat message
+        self.meeting_indicator = MeetingIndicator()
+        self.meeting_indicator.on_stop = self.ctl.meeting_stop
+        self.meeting_indicator.on_open = self.show_meetings
+        self.meeting_indicator.anchor_fn = self._pill_spot
+        self.ctl.subscribe_meeting(lambda st: on_main(self.meeting_indicator.update, st))
+        self.consent_window = None
+        self.ctl.on_meeting_consent = lambda start: on_main(self.show_meeting_consent, start)
+        self.ctl.copy_text = lambda text: on_main(_copy_to_clipboard, text)
         self.selection_button = SelectionButton()
         self.selection_button.timeout = float(ui_cfg.get("button_timeout", 4.0))
         self.selection_button.on_play = self._play_from_button
@@ -158,6 +171,8 @@ class LyssnaApp:
         self.tray.on_setup_dictation = lambda engine: self.show_setup(dictation=engine)
         self.history_window = None
         self.tray.on_history = self.show_history
+        self.meetings_window = None
+        self.tray.on_meetings = self.show_meetings
         self.whats_new_window = None
         self.tray.on_whats_new = self.show_whats_new
         # Before _welcome_once writes its marker: the marker is how an update is told from a first install.
@@ -181,7 +196,7 @@ class LyssnaApp:
         for action, fn in (("speak", self._speak_from_hotkey), ("pause", self.ctl.toggle_pause), ("stop", self.ctl.stop),
                            ("next", self.ctl.next), ("prev", self.ctl.prev), ("faster", self.ctl.faster),
                            ("slower", self.ctl.slower), ("button", self._toggle_button_from_hotkey),
-                           ("paste_last", self.ctl.paste_last)):
+                           ("paste_last", self.ctl.paste_last), ("meeting", self.ctl.meeting_toggle)):
             try:
                 self.keyboard.bind(hk[action], fn)
             except ValueError as e:
@@ -212,6 +227,7 @@ class LyssnaApp:
             log.warning("the keyboard or mouse hook did not start")
             self.tray.show_permission_warning()
         self.ctl.warm_dictation()  # gets the microphone ready if access was already granted
+        self.ctl.resume_meetings()  # the transcripts of meetings the last run left unfinished
 
         self.tray.show()
         later(1.0, self._welcome_once)
@@ -256,7 +272,17 @@ class LyssnaApp:
         if self.mini_player and self.mini_player.visible():
             screen = self.mini_player.panel.screen()
             anchor = self.mini_player.toast_anchor()
+        anchor = self.meeting_indicator.toast_anchor(anchor)  # beside the meeting indicator too, never over it
         self.toast.present(notice, screen, anchor)
+
+    def _pill_spot(self) -> tuple:
+        """For the meeting indicator: the pill's screen, its toast_anchor (on an edge) and its
+        frame when it is on screen on no edge (the reading card), as Mac-style rects."""
+        mp = self.mini_player
+        if mp is None or not mp.visible():
+            return None, None, None
+        anchor = mp.toast_anchor()
+        return mp.panel.screen(), anchor, None if anchor is not None else mp.frame_mac()
 
     def show_history(self) -> None:
         """The dictation history and the dictionary, made on first use. It reads the shared
@@ -267,6 +293,32 @@ class LyssnaApp:
             self.history_window = HistoryWindow()
             self.history_window.ctl = self.ctl
         self.history_window.show()
+
+    def show_meetings(self, meeting_id: str = "") -> None:
+        """The Meetings window on the shared meetings store, made on first use; with a
+        meeting_id (the indicator's Open), that meeting is shown."""
+        try:
+            from .ui.meetings_window import MeetingsWindow
+        except ImportError:  # built in its own step; until it lands the menu row says so
+            log.warning("the Meetings window is not in this build yet")
+            self.ctl.toast(Notice(MEETINGS_MISSING))
+            return
+        from .meeting import store as meeting_store
+
+        if self.meetings_window is None:
+            self.meetings_window = MeetingsWindow(meeting_store.shared())
+        self.meetings_window.show()
+        select = getattr(self.meetings_window, "select", None)
+        if meeting_id and callable(select):
+            select(meeting_id)
+
+    def show_meeting_consent(self, start: Callable[[], object]) -> None:
+        """The reminder before the first meeting ever; Start Recording calls `start`."""
+        from .ui.meeting_consent import ConsentWindow
+
+        if self.consent_window is None:
+            self.consent_window = ConsentWindow()
+        self.consent_window.present(start)
 
     def show_whats_new(self) -> None:
         from .ui.whats_new_window import WhatsNewWindow
@@ -369,7 +421,7 @@ class LyssnaApp:
 
     def _is_over_our_ui(self, p: Point) -> bool:
         """`p` comes from the mouse hook, in physical pixels, which contains_screen_point takes."""
-        for panel in (self.selection_button, self.mini_player, self.toast):
+        for panel in (self.selection_button, self.mini_player, self.toast, self.meeting_indicator):
             if panel is not None and panel.contains_screen_point(p.x, p.y):
                 return True
         return False
@@ -396,6 +448,7 @@ class LyssnaApp:
             x, y, w, h = panel.frame_mac()
             return {"x": x, "y": y, "w": w, "h": h}
         return {**reply, "selection_button": frame(self.selection_button), "mini_player": frame(self.mini_player),
+                "meeting_indicator": frame(self.meeting_indicator),
                 "dock": self.mini_player.dock if self.mini_player else "",
                 "dictation": {"keys": self.ctl.push_to_talk is not None, "pieces": _dictation_pieces(),
                               "cleanup_model": _cleanup_model()}}
@@ -497,6 +550,12 @@ def _qapplication():
     app.setWindowIcon(app_icon())
     host.window.hide_dock_icon()
     return app
+
+
+def _copy_to_clipboard(text: str) -> None:
+    from .ui.meeting_consent import copy_to_clipboard
+
+    copy_to_clipboard(text)
 
 
 def _dictation_pieces() -> dict[str, str]:
@@ -609,8 +668,11 @@ class Demo:
             models = True  # the speech models count as downloaded
             add_api_key = _FakeController.add_api_key
             speak_text = _FakeController.speak_text
+            sound = "unavailable"  # no computer sound row in the demo's setup window
             microphone_status = _FakeController.microphone_status
             request_microphone = _FakeController.request_microphone
+            computer_sound_status = _FakeController.computer_sound_status
+            request_computer_sound = _FakeController.request_computer_sound
             local_dictation_models = _FakeController.local_dictation_models
             use_local_dictation = _FakeController.use_local_dictation
             add_dictation_key = _FakeController.add_dictation_key
