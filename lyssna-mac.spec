@@ -168,7 +168,7 @@ a = Analysis(
     # The Keychain module imports Security lazily, lyssna.host loads both interfaces and the Mac
     # modules by name, and lyssna/app.py imports the interface inside functions, so the analysis
     # cannot see these by itself.
-    hiddenimports=["Security", *LYSSNA_MAC, *LYSSNA_QT, *(["PySide6.QtMultimedia"] if QT_MULTIMEDIA else [])],
+    hiddenimports=["Security", "CoreAudio", *LYSSNA_MAC, *LYSSNA_QT, *(["PySide6.QtMultimedia"] if QT_MULTIMEDIA else [])],
     excludes=["tkinter", "PySide6.QtMultimediaWidgets", *QT_UNUSED, *([] if QT_MULTIMEDIA else ["PySide6.QtMultimedia"])],
     noarchive=False,
 )
@@ -205,6 +205,10 @@ app = BUNDLE(
         "LSMinimumSystemVersion": "14.0",
         "LSApplicationCategoryType": "public.app-category.utilities",
         "NSMicrophoneUsageDescription":
-            "Lyssna listens to the microphone only while you dictate, to turn your speech into text.",
+            "Lyssna listens to the microphone only while you dictate or record a meeting, to turn your speech into text.",
+        # macOS shows this when Lyssna first records the computer's sound (lyssna/mac/sysaudio.py).
+        # Without it the system refuses System Audio Recording without asking.
+        "NSAudioCaptureUsageDescription":
+            "Lyssna records the computer's sound only while you record a meeting, so the transcript includes what the other people say.",
     },
 )
