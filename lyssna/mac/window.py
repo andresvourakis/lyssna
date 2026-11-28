@@ -509,6 +509,49 @@ def is_on_screen(widget) -> bool | None:
         return None
 
 
+WAKE_NOTIFICATIONS = ("NSWorkspaceDidWakeNotification", "NSWorkspaceScreensDidWakeNotification",
+                      "NSWorkspaceSessionDidBecomeActiveNotification", "NSWorkspaceActiveSpaceDidChangeNotification")
+_wake_observers: list = []  # the observer tokens, kept alive for good
+_wake_callback = None
+
+
+def watch_wake(callback) -> None:
+    """Call `callback()` on the main thread each time the Mac wakes, its screens wake, the
+    session becomes active again (an unlock, a fast user switch back) or the active Space
+    changes. Why: those are the moments the window server has been seen dropping the floating
+    panels from every Space, and the panels check themselves then instead of waiting for the
+    next order-front (see is_on_screen). Safe to call again: one set of observers, the latest
+    callback. Off Cocoa it does nothing; never raises."""
+    global _wake_callback
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() != "cocoa":
+        return
+    _wake_callback = callback
+    if _wake_observers:
+        return
+    try:
+        import AppKit
+        from Foundation import NSOperationQueue
+
+        center = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+        queue = NSOperationQueue.mainQueue()
+        for name in WAKE_NOTIFICATIONS:
+            _wake_observers.append(center.addObserverForName_object_queue_usingBlock_(getattr(AppKit, name), None, queue, _woke))
+    except Exception:
+        log.warning("could not watch for the Mac waking", exc_info=True)
+
+
+def _woke(note) -> None:
+    """Never let an error reach AppKit, which would end the app."""
+    try:
+        log.debug("%s", note.name())
+        if _wake_callback is not None:
+            _wake_callback()
+    except Exception:
+        log.exception("the wake callback failed")
+
+
 def prepare_app() -> None:
     """What must happen before the QApplication exists. Run from source, Qt turns the Python
     process into a foreground app as it starts, which brings it to the front at launch even

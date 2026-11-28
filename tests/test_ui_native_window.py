@@ -1,8 +1,9 @@
 """The native window behaviour behind host.window: the floating panel hands every native setting to
 the platform twin (at creation, on show, on every order-front, after every Qt window flag change),
 the twins find the native window from the QWindow even after Qt has rebuilt it, the twins keep the
-same names, the Windows twin sets the same extended styles as before, and the Mac twin carries
-on when the undocumented call is missing.
+same names, the Windows twin sets the same extended styles as before, the Mac twin carries
+on when the undocumented call is missing, and a panel the window server dropped is rebuilt
+(after an order-front and after a wake).
 
 The last section runs only on a Mac with a window server: it starts a fresh Python with Qt's
 Cocoa platform (the other tests share an offscreen QApplication, which cannot switch platform),
@@ -58,8 +59,14 @@ class FakeTwin:
         self.calls.append(("bring_to_top", widget))
 
     def is_on_screen(self, widget):
+        """`on_screen` is the answer, or a list of answers in turn (the last one kept)."""
         self.calls.append(("is_on_screen", widget))
+        if isinstance(self.on_screen, list):
+            return self.on_screen.pop(0) if len(self.on_screen) > 1 else self.on_screen[0]
         return self.on_screen
+
+    def watch_wake(self, callback):
+        self.calls.append(("watch_wake", callback))
 
     def prepare_app(self):
         self.calls.append(("prepare_app",))
@@ -171,6 +178,161 @@ def test_a_window_missing_from_the_screen_is_logged(qapp, monkeypatch, caplog):
         fp.hide()
 
 
+# -- rebuilding a window the window server dropped -------------------------------------------
+
+
+@pytest.fixture
+def checks(qapp, monkeypatch):
+    """The panel module with its looks at once and a clock the test sets."""
+    from types import SimpleNamespace
+
+    from lyssna.ui import panel
+
+    monkeypatch.setattr(panel, "VERIFY_SECS", 0.0)
+    clock = [1000.0]
+    monkeypatch.setattr(panel, "_clock", lambda: clock[0])
+    return SimpleNamespace(panel=panel, clock=clock)
+
+
+def _spied(fp) -> list:
+    """Count the panel's rebuilds, still doing them."""
+    rebuilds = []
+    real = fp._rebuild_window
+
+    def spy():
+        rebuilds.append(1)
+        real()
+    fp._rebuild_window = spy
+    return rebuilds
+
+
+def test_a_window_missing_from_the_screen_is_rebuilt_once_and_checked_again(checks, monkeypatch, caplog):
+    for after, level, text in ((True, logging.INFO, "rebuilt and on screen"),
+                               (False, logging.ERROR, "still not on screen after rebuild")):
+        fake = FakeTwin(on_screen=[False, after])
+        monkeypatch.setattr(host, "window", fake)
+        fp = _panel()
+        rebuilds = _spied(fp)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="lyssna.ui.panel"):
+            fp.order_front()
+            pump(until=lambda: any(text in r.message for r in caplog.records))
+            pump(0.02)
+        assert rebuilds == [1], after
+        assert fake.names().count("is_on_screen") == 2  # the check and the one confirming look, no more
+        messages = [(r.levelno, r.message) for r in caplog.records]
+        assert (logging.WARNING, "NativeTestPanel window not on screen after order-front; rebuilding") in messages
+        assert (level, f"NativeTestPanel window {text}") in messages
+        assert fp.visible()
+        fp.hide()
+
+
+def test_a_window_on_screen_or_that_cannot_be_asked_about_is_not_rebuilt(checks, monkeypatch, caplog):
+    for answer in (True, None):
+        fake = FakeTwin(on_screen=answer)
+        monkeypatch.setattr(host, "window", fake)
+        fp = _panel()
+        rebuilds = _spied(fp)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="lyssna.ui.panel"):
+            fp.order_front()
+            pump(until=lambda f=fake: "is_on_screen" in f.names())
+            pump(0.02)
+        assert rebuilds == [], answer
+        assert not any("rebuil" in r.message for r in caplog.records)
+        fp.hide()
+
+
+def test_the_cooldown_stops_a_second_rebuild_within_two_seconds(checks, monkeypatch, caplog):
+    monkeypatch.setattr(host, "window", FakeTwin(on_screen=False))
+    fp = _panel()
+    rebuilds = _spied(fp)
+    fp.panel.show()
+    with caplog.at_level(logging.WARNING, logger="lyssna.ui.panel"):
+        fp._check_on_screen()
+        assert rebuilds == [1]
+        checks.clock[0] += 1.9
+        fp._check_on_screen()
+        assert rebuilds == [1]
+        assert any("rebuilt 1.9s ago, not rebuilding again" in r.message for r in caplog.records)
+        checks.clock[0] += 0.2
+        fp._check_on_screen()
+        assert rebuilds == [1, 1]
+    fp.hide()
+
+
+def test_a_hidden_window_or_one_being_dragged_is_not_rebuilt(checks, monkeypatch):
+    fake = FakeTwin(on_screen=False)
+    monkeypatch.setattr(host, "window", fake)
+    fp = _panel()
+    rebuilds = _spied(fp)
+    fp._check_on_screen()  # never shown
+    assert rebuilds == [] and "is_on_screen" not in fake.names()
+    fp.order_front()
+    fp.hide()  # hidden before the look
+    pump(0.05)
+    assert rebuilds == []
+    fp.panel.show()
+    fp._press = ((0.0, 0.0), (0.0, 0.0), None)  # a drag is live: not this time
+    fp._check_on_screen()
+    assert rebuilds == []
+    fp._press = None
+    fp._check_on_screen()  # and the next check does it
+    assert rebuilds == [1]
+    fp.hide()
+
+
+def test_a_rebuilt_window_keeps_its_frame_alpha_and_click_through(checks, monkeypatch):
+    watching = FakeWatchingTwin(on_screen=True)
+    monkeypatch.setattr(host, "window", watching)
+    fp = _panel()
+    fp.show_at(400, 400)
+    fp.set_alpha(0.6)
+    fp.set_click_through(True)
+    frame = fp.frame()
+    handle = fp.panel.windowHandle()
+    watching.calls.clear()
+    fp._rebuild_window()
+    try:
+        assert fp.visible() and fp.panel.windowHandle() is handle
+        assert fp.frame() == frame
+        assert fp.alpha() == 0.6 and abs(fp.panel.windowOpacity() - 0.6) < 0.01
+        assert fp.click_through() and handle.flags() & Qt.WindowType.WindowTransparentForInput
+        assert fp.panel.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        assert ("make_floating", fp.panel, True) in watching.calls
+        assert ("set_click_through", fp.panel, True) in watching.calls
+        assert watching.watched(fp.panel)  # the mouse watch went back on the new window
+        assert watching.names()[-1] == "bring_to_top"  # on top again, after the settings
+    finally:
+        fp.set_click_through(False)
+        fp.hide()
+
+
+def test_a_wake_checks_the_shown_panels_only(checks, monkeypatch):
+    import weakref
+
+    monkeypatch.setattr(checks.panel, "_wake_watched", False)
+    monkeypatch.setattr(checks.panel, "_panels", weakref.WeakSet())
+    monkeypatch.setattr(checks.panel, "WAKE_SECS", 0.0)
+    fake = FakeTwin(on_screen=True)
+    monkeypatch.setattr(host, "window", fake)
+    shown, hidden = _panel(), _panel()
+    subscribed = [c for c in fake.calls if c[0] == "watch_wake"]
+    assert len(subscribed) == 1  # once, for every panel
+    shown.panel.show()
+    fake.calls.clear()
+    subscribed[0][1]()  # the Mac woke
+    pump(until=lambda: "is_on_screen" in fake.names())
+    pump(0.02)
+    assert [c[1] for c in fake.calls if c[0] == "is_on_screen"] == [shown.panel]
+    fake.on_screen = False  # dropped while asleep: the shown panel is rebuilt
+    rebuilds = _spied(shown)
+    subscribed[0][1]()
+    pump(until=lambda: rebuilds)
+    assert rebuilds == [1]
+    shown.hide()
+
+
 def test_the_titled_window_asks_the_twin_for_its_title_bar_and_the_front(qapp, twin):
     from lyssna.ui.window import LyssnaWindow
 
@@ -208,7 +370,8 @@ def test_the_twins_offer_the_same_functions():
     assert _public_functions(mac_window) == _public_functions(win_window)
     assert {"make_floating", "set_click_through", "bring_to_top", "is_on_screen", "prepare_app", "hide_dock_icon",
             "activate_app", "set_dark_title_bar", "left_button_down", "popups_over", "front_app",
-            "watch_mouse_enter", "pop_up_menu", "confirm_sheet"} == _public_functions(mac_window)
+            "watch_mouse_enter", "pop_up_menu", "confirm_sheet", "watch_wake"} == _public_functions(mac_window)
+    assert win_window.watch_wake(lambda: None) is None  # nothing to watch on Windows
     assert win_window.DETECTS_POPUPS is True and mac_window.DETECTS_POPUPS is False
     assert win_window.NATIVE_MENUS is False and mac_window.NATIVE_MENUS is True
     assert win_window.pop_up_menu([("1×", True)], 0, 0, lambda i: None) is False
@@ -517,6 +680,9 @@ def test_the_mac_twin_does_nothing_without_cocoa(qapp):
     assert mac_window.is_on_screen(w) is None
     assert mac_window.set_dark_title_bar(w, True) is False
     assert mac_window.left_button_down() is False  # Qt's own answer: no button is held in a test
+    observers = list(mac_window._wake_observers)
+    mac_window.watch_wake(lambda: None)
+    assert mac_window._wake_observers == observers  # no observer added off Cocoa
 
 
 def test_the_mac_twin_keeps_qt_from_bringing_the_app_forward_at_launch(monkeypatch):
@@ -982,3 +1148,94 @@ def test_a_real_panel_keeps_its_settings_when_qt_rebuilds_the_window():
     want = {"behaviour": 0x111, "level": 25, "style": 0x80, "hides_on_deactivate": False}
     assert out["shown"] == want
     assert out["rebuilt"] == want
+
+
+PANEL_REBUILDS_ITSELF = textwrap.dedent(
+    """
+    import json, time
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication(["lyssna-native-window-test"])
+    app.setQuitOnLastWindowClosed(False)
+
+    import AppKit
+    from lyssna import host
+    from lyssna.mac import window as mac_window
+    from lyssna.ui import panel
+
+    def pump(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            QCoreApplication.processEvents()
+            time.sleep(0.005)
+
+    pump(0.3)
+    host.window.hide_dock_icon()
+
+    def facts(fp):
+        win = mac_window._native_window(fp.panel)
+        areas = list(mac_window._native_view(fp.panel).trackingAreas())
+        watches = [w for w in mac_window._watches.values() if w.widget() is fp.panel]
+        return {"number": int(win.windowNumber()), "behaviour": int(win.collectionBehavior()), "level": int(win.level()),
+                "style": int(win.styleMask()), "alpha": round(float(win.alphaValue()), 2),
+                "ignores_mouse": bool(win.ignoresMouseEvents()), "on_screen": host.window.is_on_screen(fp.panel),
+                "watched": bool(watches) and all(w.area in areas for w in watches)}
+
+    class Panel(panel.FloatingPanel):
+        width, height = 120.0, 40.0
+
+    fp = Panel()
+    out = {"platform": app.platformName()}
+    try:
+        from lyssna.ui import coords
+
+        vx, vy, vw, _vh = coords.visible_frame(coords.primary_screen())
+        fp.show_at(vx + vw - 160, vy + 80)
+        fp.set_alpha(0.8)
+        pump(0.3)
+        out["shown"] = facts(fp)
+        fp._rebuild_window()
+        pump(0.3)
+        out["rebuilt"] = facts(fp)
+        fp.set_click_through(True)
+        fp._rebuild_window()
+        pump(0.3)
+        out["rebuilt_click_through"] = facts(fp)
+        fp.set_click_through(False)
+        woke = []
+        panel._check_shown_panels = lambda: woke.append(1)  # what the wake callback runs, a moment later
+        center = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+        center.postNotificationName_object_(AppKit.NSWorkspaceActiveSpaceDidChangeNotification, None)
+        pump(panel.WAKE_SECS + 0.3)
+        out["woke"] = len(woke)
+        out["observers"] = len(mac_window._wake_observers)
+    finally:
+        fp.hide()
+        pump(0.05)
+    print("RESULT " + json.dumps(out))
+    """
+)
+
+
+@pytest.mark.skipif(not _window_server(), reason="needs a Mac with a window server")
+def test_a_real_panel_rebuilds_itself_as_a_new_window_with_its_settings():
+    """The rebuild gives a different NSWindow (as the legacy panel's new NSPanel did), on screen,
+    with the floating settings, the alpha, click-through and the mouse watch; the wake hook hears
+    the workspace's notifications."""
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    env["QT_QPA_PLATFORM"] = "cocoa"
+    env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"  # as in the tests above
+    result = subprocess.run([sys.executable, "-c", PANEL_REBUILDS_ITSELF], cwd=REPO, env=env, capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    line = next(x for x in result.stdout.splitlines() if x.startswith("RESULT "))
+    out = json.loads(line[len("RESULT "):])
+    assert out["platform"] == "cocoa"
+    want = {"behaviour": 0x111, "level": 25, "style": 0x80, "alpha": 0.8, "on_screen": True, "watched": True}
+    for stage in ("shown", "rebuilt", "rebuilt_click_through"):
+        assert {k: out[stage][k] for k in want} == want, (stage, out[stage])
+    assert out["rebuilt"]["number"] != out["shown"]["number"]
+    assert out["rebuilt_click_through"]["number"] != out["rebuilt"]["number"]
+    assert not out["rebuilt"]["ignores_mouse"] and out["rebuilt_click_through"]["ignores_mouse"]
+    assert out["observers"] == 4 and out["woke"] == 1
