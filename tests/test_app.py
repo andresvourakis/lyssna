@@ -596,13 +596,13 @@ def test_the_meetings_window_opens_on_the_shared_store_and_the_meeting(lyssna, m
     from lyssna.meeting import store as meeting_store
 
     class FakeWindow:
-        def __init__(self, store):
-            self.store, self.shown, self.selected = store, 0, []
+        def __init__(self, store, progress=None):
+            self.store, self.progress, self.shown, self.selected = store, progress, 0, []
 
         def show(self):
             self.shown += 1
 
-        def select(self, meeting_id):
+        def show_meeting(self, meeting_id):
             self.selected.append(meeting_id)
 
     monkeypatch.setitem(sys.modules, "lyssna.ui.meetings_window", types.SimpleNamespace(MeetingsWindow=FakeWindow))
@@ -610,6 +610,7 @@ def test_the_meetings_window_opens_on_the_shared_store_and_the_meeting(lyssna, m
     lyssna.show_meetings("m1")
     w = lyssna.meetings_window
     assert w.store is meeting_store.shared() and w.shown == 2 and w.selected == ["m1"]
+    assert w.progress("m1") is None  # nothing is being written
     lyssna.meetings_window = None
 
 

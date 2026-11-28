@@ -306,11 +306,17 @@ class LyssnaApp:
         from .meeting import store as meeting_store
 
         if self.meetings_window is None:
-            self.meetings_window = MeetingsWindow(meeting_store.shared())
+            self.meetings_window = MeetingsWindow(meeting_store.shared(), progress=self._meeting_progress)
         self.meetings_window.show()
-        select = getattr(self.meetings_window, "select", None)
-        if meeting_id and callable(select):
-            select(meeting_id)
+        if meeting_id:
+            self.meetings_window.show_meeting(meeting_id)
+
+    def _meeting_progress(self, meeting_id: str) -> float | None:
+        """How far the transcript of this meeting is (0..1), or None when it is not being written."""
+        st = self.ctl.meeting_status
+        if st.state == "processing" and st.meeting_id == meeting_id:
+            return st.progress
+        return None
 
     def show_meeting_consent(self, start: Callable[[], object]) -> None:
         """The reminder before the first meeting ever; Start Recording calls `start`."""
