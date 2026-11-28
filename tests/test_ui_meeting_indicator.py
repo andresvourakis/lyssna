@@ -82,7 +82,7 @@ def test_width_rule():
 
 def test_wording_is_plain():
     words = [rules.WRITING, rules.READY, rules.OPEN, rules.STOP_TIP, rules.CONSENT_TITLE, rules.CONSENT_BODY,
-             rules.CONSENT_COPY, rules.CONSENT_START, rules.CONSENT_CANCEL, rules.CONSENT_WINDOW_TITLE]
+             rules.CONSENT_MESSAGE_CAPTION, rules.CONSENT_COPY, rules.CONSENT_START, rules.CONSENT_CANCEL, rules.CONSENT_WINDOW_TITLE]
     for text in words:
         assert "—" not in text and "!" not in text, text
 
@@ -300,8 +300,12 @@ def consent(qapp):
 
 
 def test_the_reminder_says_it_plainly(consent):
+    from lyssna.controller import MEETING_CHAT_MESSAGE
+
     assert consent.title.value() == rules.CONSENT_TITLE and consent.body.value() == rules.CONSENT_BODY
-    assert consent.copy_button.text() == rules.CONSENT_COPY
+    assert consent.caption.value() == rules.CONSENT_MESSAGE_CAPTION
+    assert consent.message_box.message.value() == MEETING_CHAT_MESSAGE
+    assert consent.copy_button.text() == rules.CONSENT_COPY and consent.copy_button.symbol == "doc.on.doc"
     assert consent.start_button.primary and not consent.cancel_button.primary
     assert consent.start_button.x() > consent.cancel_button.x()
 
@@ -342,7 +346,40 @@ def test_return_starts(consent):
 def test_copy_puts_the_chat_message_on_the_clipboard(consent):
     from lyssna.controller import MEETING_CHAT_MESSAGE
 
-    width_before = consent.copy_button.width()
+    box = consent.message_box
+    right_before = consent.copy_button.geometry().right()
+    message_before = box.message.geometry()
     consent.copy_button.click()
     assert consent.copied == [MEETING_CHAT_MESSAGE]
-    assert consent.copy_button.text() == rules.CONSENT_COPIED and consent.copy_button.width() == width_before
+    assert consent.copy_button.text() == rules.CONSENT_COPIED and consent.copy_button.symbol == "checkmark"
+    assert consent.copy_button.geometry().right() == right_before  # it grows to the left
+    assert box.message.geometry() == message_before  # the message keeps its lines
+    assert consent.copy_button.geometry().left() > box.message.geometry().right()
+
+
+def test_a_click_on_the_message_box_copies_too(consent):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    from lyssna.controller import MEETING_CHAT_MESSAGE
+
+    QTest.mouseClick(consent.message_box, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert consent.copied == [MEETING_CHAT_MESSAGE]
+
+
+def test_the_reminder_lines_up(consent):
+    """The title's, body's and caption's first glyphs and the message box's edge share the left
+    margin; the box ends on Start Recording's right edge (both drawn half a point inside)."""
+    from lyssna.ui.window import ink_left
+
+    m = rules.CONSENT_MARGIN
+    for label in (consent.title, consent.body, consent.caption):
+        ink = label.x() + label.paint_offset.x() + ink_left(label.font(), label.value())
+        assert ink == pytest.approx(m, abs=1e-6), label.value()
+    box = consent.message_box
+    assert box.x() == m
+    assert box.x() + box.width() == consent.start_button.x() + consent.start_button.width() == rules.CONSENT_W - m
+    # The groups: the action row has clearly more room above it than the groups above.
+    assert rules.CONSENT_BOX_TO_BUTTONS > rules.CONSENT_BODY_TO_CAPTION > rules.CONSENT_TITLE_TO_BODY
+    assert consent.start_button.y() == box.y() + box.height() + rules.CONSENT_BOX_TO_BUTTONS
+    assert consent.width() <= 460
