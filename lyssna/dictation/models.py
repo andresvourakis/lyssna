@@ -1,5 +1,5 @@
 """Model files for dictation on this Mac: the speech model (Parakeet) and the cleanup model
-(S1-mini). Same approach as the Kokoro voice (lyssna.providers.kokoro): nothing is bundled;
+(S1-mini), and the two speaker models meeting notes use. Same approach as the Kokoro voice (lyssna.providers.kokoro): nothing is bundled;
 the first time a model is needed its files are fetched with pinned URLs, sizes and SHA-256
 hashes (lyssna.download.fetch, which resumes a partial file and only puts a file in place
 after its hash matched), into `STATE_DIR/dictation/models/<name>/`.
@@ -137,7 +137,44 @@ S1_MINI = ModelSet(
     source_url="https://huggingface.co/superwhisper/s1-mini-GGUF",
 )
 
-ALL: tuple[ModelSet, ...] = (PARAKEET_V2, PARAKEET_V3, S1_MINI)
+# Meeting notes: who spoke when (lyssna.meeting.speakers). pyannote's segmentation 3.0 finds
+# speech and up to three speakers in each 10 s window; CAM++ turns a voice into an embedding so
+# the windows' speakers can be matched up across the meeting. ONNX exports by the sherpa-onnx
+# project (k2-fsa), mirrored on Hugging Face by its maintainer. Not part of dictation's setup.
+_SEGMENTATION = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0"
+_EMBEDDING = "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f"
+
+SPEAKER_SEGMENTATION = ModelSet(
+    name="pyannote-segmentation-3.0",
+    label="segmentation-3.0",
+    maker="pyannote",
+    files=(
+        ModelFile("model.onnx", f"{_SEGMENTATION}/model.onnx",
+                  "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079", 5_992_913),
+        ModelFile("LICENSE", f"{_SEGMENTATION}/LICENSE",
+                  "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba", 1_061),
+    ),
+    license="MIT",
+    license_url="https://huggingface.co/pyannote/segmentation-3.0/blob/main/LICENSE",
+    source_url="https://huggingface.co/pyannote/segmentation-3.0",
+)
+
+SPEAKER_EMBEDDING = ModelSet(
+    name="campplus-sv-en-voxceleb-16k",
+    label="CAM++ (speech_campplus_sv_en_voxceleb_16k)",
+    maker="Alibaba's 3D-Speaker project",
+    files=(
+        ModelFile("model.onnx", f"{_EMBEDDING}/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+                  "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5", 29_596_979),
+    ),
+    license="Apache-2.0",
+    license_url="https://github.com/modelscope/3D-Speaker/blob/main/LICENSE",
+    source_url="https://www.modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k",
+)
+
+SPEAKERS: tuple[ModelSet, ...] = (SPEAKER_SEGMENTATION, SPEAKER_EMBEDDING)
+
+ALL: tuple[ModelSet, ...] = (PARAKEET_V2, PARAKEET_V3, S1_MINI, *SPEAKERS)
 
 
 # -- downloads -------------------------------------------------------------------------------

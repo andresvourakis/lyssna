@@ -66,6 +66,25 @@ the first time dictation on the computer is used:
   are downloaded next to the weights. Apple Silicon Macs and Windows; not on
   Intel Macs.
 
+## Meeting notes on this computer
+
+Meeting notes use no package beyond those above: the speaker models run on the
+same onnxruntime, and the transcript comes from the same Parakeet model. The
+two speaker models are not bundled. Lyssna downloads them from Hugging Face
+the first time a meeting transcript is made:
+
+- **segmentation-3.0 by pyannote** (https://huggingface.co/pyannote/segmentation-3.0),
+  licensed MIT (Copyright (c) 2022 CNRS). Lyssna uses the ONNX export made by
+  the sherpa-onnx project
+  (https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0),
+  the file `model.onnx`. Its LICENSE file is downloaded next to it.
+- **CAM++ (speech_campplus_sv_en_voxceleb_16k) by Alibaba's 3D-Speaker
+  project** (https://www.modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k,
+  https://github.com/modelscope/3D-Speaker), licensed Apache-2.0. Lyssna uses
+  the ONNX export made by the sherpa-onnx project
+  (https://huggingface.co/csukuangfj/speaker-embedding-models), the file
+  `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`.
+
 ## The app
 
 | Component | Version | License |
