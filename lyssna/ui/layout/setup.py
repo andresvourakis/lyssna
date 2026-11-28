@@ -7,8 +7,9 @@ from __future__ import annotations
 SAMPLE = "Hi, this is Lyssna. Select any text, press the shortcut, and I will read it to you."
 
 # Dictate's Permission step, the computer's sound (for meetings, where it can be recorded).
-COMPUTER_SOUND_ALLOWED = "Computer sound allowed for meetings"
-COMPUTER_SOUND_ASK = "Allow the computer's sound for meetings"
+COMPUTER_SOUND_ALLOWED = "Computer sound allowed"
+COMPUTER_SOUND_ASK = "Computer sound, for meetings"
+COMPUTER_SOUND_OPTIONAL = "Optional"  # dim, after COMPUTER_SOUND_ASK
 COMPUTER_SOUND_OFF = "Computer sound is off. Turn it on in Settings."
 
 W = 540.0          # window content width

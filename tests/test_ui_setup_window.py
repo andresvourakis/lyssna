@@ -631,7 +631,7 @@ def test_no_globe_line_without_a_globe_key(make, ctl):
 
 
 def test_the_computer_sound_row_follows_its_permission_and_is_not_a_step(mac, ctl, monkeypatch):
-    from lyssna.ui.layout.setup import COMPUTER_SOUND_ALLOWED, COMPUTER_SOUND_ASK, COMPUTER_SOUND_OFF
+    from lyssna.ui.layout.setup import COMPUTER_SOUND_ALLOWED, COMPUTER_SOUND_ASK, COMPUTER_SOUND_OFF, COMPUTER_SOUND_OPTIONAL
 
     asked, opened = [], []
     sound = ["undetermined"]
@@ -643,6 +643,9 @@ def test_the_computer_sound_row_follows_its_permission_and_is_not_a_step(mac, ct
     refresh(mac)
     left = mac._left
     assert shown(mac.sound_row) and mac.sound_row.label.value() == COMPUTER_SOUND_ASK and not mac.sound_row.done
+    # Optional, not a problem: a plain ring (no warning mark) and a dim "Optional" after the words.
+    assert mac.sound_row.optional and shown(mac.sound_row.note) and mac.sound_row.note.value() == COMPUTER_SOUND_OPTIONAL
+    assert mac.sound_row.note.x() > mac.sound_row.label.x() + mac.sound_row.label.width() - 4
     assert shown(mac.sound_allow) and not shown(mac.sound_settings)
     assert mac.sound_row.y() > mac.globe_row.y() and mac.sound_row.y() < mac.dsep1.y()
     mac.sound_allow.click()
@@ -658,6 +661,7 @@ def test_the_computer_sound_row_follows_its_permission_and_is_not_a_step(mac, ct
     sound[0] = "granted"
     refresh(mac)
     assert mac.sound_row.label.value() == COMPUTER_SOUND_ALLOWED and mac.sound_row.done
+    assert not shown(mac.sound_row.note)
     assert not shown(mac.sound_allow) and not shown(mac.sound_settings)
     assert mac._left == left  # never one of the steps left to do
 

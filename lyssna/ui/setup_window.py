@@ -65,6 +65,7 @@ from .layout.setup import (
     COMPUTER_SOUND_ALLOWED,
     COMPUTER_SOUND_ASK,
     COMPUTER_SOUND_OFF,
+    COMPUTER_SOUND_OPTIONAL,
     DICTATE,
     DICTATION_KEY_ENGINES,
     DICTATION_KEYS,
@@ -418,20 +419,33 @@ class StepIcon(QWidget):
 
 class StatusRow(QWidget):
     """A small icon and a few words: a green check and "Ready", or the dim pending mark and a
-    check that still needs doing."""
+    check that still needs doing. An `optional` row (the computer's sound) is not a problem when
+    it is not done: a plain ring instead of the pending mark, and a dim `note` ("Optional")
+    after its words."""
 
-    def __init__(self, text: str, parent: QWidget, *, done: bool = True):
+    NOTE_GAP = 6.0
+
+    def __init__(self, text: str, parent: QWidget, *, done: bool = True, optional: bool = False):
         super().__init__(parent)
         self.done = done
+        self.optional = optional
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.label = Label(text, self, size=13, weight="medium")
+        self.note = Label("", self, size=13, color=theme.content_dim)
         self.set(text, done)
 
-    def set(self, text: str, done: bool) -> None:
+    def set(self, text: str, done: bool, note: str = "") -> None:
         self.done = done
         self.label.set_text(text)
         w, h = self.label.fit()
         self.label.move(20, round((18 - h) / 2))
+        self.note.set_text(note)
+        self.note.setVisible(bool(note))
+        if note:
+            nw, nh = self.note.fit()
+            # Its words NOTE_GAP after the label's, both frames keeping their text inset.
+            place(self.note, 20 + self.label.exact_width() - 2 * TEXT_INSET + self.NOTE_GAP, round((18 - nh) / 2))
+            w = round(self.note.x() + nw - 20)
         self.resize(20 + w, 18)
         self.update()
 
@@ -442,6 +456,13 @@ class StatusRow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(1.5, 2.5, 13, 13)  # the Mac's 13 pt symbol, centred in its 16 x 16 image view at (0, 1)
+        if self.optional and not self.done:
+            w = rect.width() * 0.09  # a plain ring, as thin as the pending mark's
+            p.setPen(QPen(theme.content_dim(), w))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(rect.adjusted(w / 2, w / 2, -w / 2, -w / 2))
+            p.end()
+            return
         symbol, tint = ("checkmark.circle.fill", good()) if self.done else ("exclamationmark.circle", theme.content_dim())
         if icons.draw_symbol(p, symbol, rect.center(), 13, tint, "medium"):
             p.end()
@@ -991,7 +1012,7 @@ class SetupWindow(LyssnaWindow):
         self.globe_settings = _pill("Open Keyboard Settings", c, self.on_open_keyboard_settings, min_w=False)
         # The computer's sound, for meetings: only where it can be recorded (host.sysaudio says
         # "unavailable" elsewhere), and not one of the steps the footer counts.
-        self.sound_row = StatusRow("", c, done=False)
+        self.sound_row = StatusRow("", c, done=False, optional=True)
         self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
         self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
         self._sound_asked = False  # Allow was clicked: the answer can't always be read back, so offer Settings next
@@ -1251,7 +1272,7 @@ class SetupWindow(LyssnaWindow):
         elif sound == "denied":
             self.sound_row.set(COMPUTER_SOUND_OFF, False)
         elif sound != "unavailable":  # "undetermined": best effort, so worded as not allowed yet
-            self.sound_row.set(COMPUTER_SOUND_ASK, False)
+            self.sound_row.set(COMPUTER_SOUND_ASK, False, COMPUTER_SOUND_OPTIONAL)
 
         local_only = ctl.local_only()
         if (local_only or not self._dictation_online_allowed()) and self.dict_online.isChecked():
