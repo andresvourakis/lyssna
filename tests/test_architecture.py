@@ -12,6 +12,7 @@ import textwrap
 from pathlib import Path
 
 import lyssna.dictation
+import lyssna.meeting
 from lyssna import host
 
 REPO = Path(__file__).resolve().parent.parent
@@ -30,6 +31,8 @@ ENGINE = [
     "lyssna.gestures",
     "lyssna.providers",
     *sorted(m.name for m in pkgutil.walk_packages(lyssna.dictation.__path__, "lyssna.dictation.")),
+    "lyssna.meeting",
+    *sorted(m.name for m in pkgutil.walk_packages(lyssna.meeting.__path__, "lyssna.meeting.")),
 ]
 
 NO_QT = textwrap.dedent(

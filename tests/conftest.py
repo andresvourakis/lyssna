@@ -207,6 +207,20 @@ def offline_dictation(isolated_paths, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def offline_meeting(isolated_paths, monkeypatch):
+    """Meeting notes start fresh in every test (their folder is under the temp home) and the
+    speaker models cannot load."""
+    from lyssna.meeting import speakers, store
+
+    def no_model(*args, **kwargs):
+        raise AssertionError("a test tried to load a real speaker model")
+
+    monkeypatch.setattr(speakers, "_make_session", no_model)
+    monkeypatch.setattr(store, "_shared", None)
+    return isolated_paths / "state" / "meetings"
+
+
+@pytest.fixture(autouse=True)
 def no_browser(monkeypatch):
     """Support links are off (no website address) and nothing can open a page in the browser."""
 
