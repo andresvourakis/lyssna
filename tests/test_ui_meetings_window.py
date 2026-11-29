@@ -602,3 +602,213 @@ def test_previews_build(qapp):
         assert widget.width() > 0, name
         widget.close()
         widget.deleteLater()
+
+
+# -- the list: right-click, keys, hover delete, rename in place ---------------------------------
+
+
+def three(store, clock):
+    a = add(store, clock, "A", NOW - timedelta(hours=3))
+    b = add(store, clock, "B", NOW - timedelta(hours=2))
+    c = add(store, clock, "C", NOW - timedelta(hours=1))
+    return a, b, c
+
+
+def asks(w):
+    asked = []
+    w._confirm = lambda message, info, ok, then: asked.append((message, info, ok, then))
+    return asked
+
+
+def test_the_row_menu_acts_on_the_clicked_row_and_selects_it(make, store, clock, monkeypatch, no_side_effects):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint
+
+    from lyssna import host
+
+    a, b, c = three(store, clock)
+    opened = []
+    w = make(on_open_folder=opened.append)
+    popped = []
+    monkeypatch.setattr(host, "window", SimpleNamespace(NATIVE_MENUS=False))
+    monkeypatch.setattr(MW.QMenu, "popup", lambda self, at: popped.append(at))
+    row = next(r for r in w.rows() if r.meeting_id == b)
+    w.row_menu(row.meeting_id, QPoint(10, 20))
+    assert w.selected_id() == b and popped == [QPoint(10, 20)]
+    assert [x.text() for x in w._menu.actions()] == [L.RENAME, L.COPY, L.EXPORT, L.OPEN_FOLDER, "", L.DELETE]
+    assert w._menu.actions()[4].isSeparator()
+    assert all(x.isEnabled() for x in w._menu.actions())
+    w._menu.actions()[1].trigger()
+    assert no_side_effects == [store.export_text(b)]
+    w._menu.actions()[3].trigger()
+    assert opened == [b]
+    asked = asks(w)
+    w._menu.actions()[5].trigger()
+    assert asked[0][:3] == (L.DELETE_ASK, L.DELETE_INFO, L.DELETE_OK)
+    asked[0][3]()
+    assert store.get(b) is None and w.selected_id() == a  # the next one down
+    assert c
+
+
+def test_the_native_row_menu_gets_a_separator_and_the_rows_actions(make, store, clock, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint
+
+    from lyssna import host
+
+    a, b, _c = three(store, clock)
+    shown = []
+
+    def pop_up_menu(rows, x, y, picked):
+        shown.append(rows)
+        picked(0)  # Rename
+        return True
+
+    monkeypatch.setattr(host, "window", SimpleNamespace(NATIVE_MENUS=True, pop_up_menu=pop_up_menu))
+    w = make()
+    w.row_menu(a, QPoint(0, 0))
+    assert shown[0] == [(L.RENAME, False, True), (L.COPY, False, True), (L.EXPORT, False, True), None,
+                        (L.DELETE, False, True)]
+    assert w.selected_id() == a and w._renaming == a
+    assert b
+
+
+def test_a_meeting_being_written_or_recorded_cannot_be_deleted_from_the_list(make, store, clock, monkeypatch):
+    proc = add(store, clock, "Writing", NOW - timedelta(hours=1), status="processing")
+    rec = add(store, clock, "Live", NOW - timedelta(minutes=5), status="recording")
+    w = make(on_open_folder=lambda _id: None)
+    asked = asks(w)
+    for mid in (proc, rec):
+        meeting = store.get(mid)
+        rows = [r for r in w._row_menu_rows(meeting) if r is not None]
+        assert [(t, e) for t, _a, e in rows] == [(L.RENAME, True), (L.COPY, False), (L.EXPORT, False),
+                                                 (L.OPEN_FOLDER, False), (L.DELETE, False)]
+        w.select(mid, focus_list=True)
+        key(w, Qt.Key.Key_Delete)
+        w.delete_from_list(mid)
+        row = w._row(mid)
+        row.set_hover(True)
+        assert row.delete.isHidden()  # no hover delete either
+    assert asked == [] and store.get(proc) is not None and store.get(rec) is not None
+
+
+def test_delete_and_backspace_ask_then_delete_on_ok(make, store, clock):
+    a, b, c = three(store, clock)
+    w = make()
+    w.select(c, focus_list=True)
+    for k, mods in ((Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier),
+                    (Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier),
+                    (Qt.Key.Key_Backspace, Qt.KeyboardModifier.ControlModifier)):  # Command-Backspace on the Mac
+        asked = asks(w)
+        key(w, k, mods)
+        assert len(asked) == 1 and asked[0][:3] == (L.DELETE_ASK, L.DELETE_INFO, L.DELETE_OK)
+    assert store.get(c) is not None  # nothing yet
+    asked[0][3]()
+    assert store.get(c) is None and w.selected_id() == b
+    # The last one in the list: the one above is chosen.
+    w.select(a, focus_list=True)
+    asked = asks(w)
+    key(w, Qt.Key.Key_Delete)
+    asked[0][3]()
+    assert w.selected_id() == b and [r.title for r in w.rows()] == ["B"]
+    asked = asks(w)
+    key(w, Qt.Key.Key_Delete)
+    asked[0][3]()
+    assert kinds(w) == ["empty"] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
+
+
+def test_cancel_deletes_nothing(make, store, clock):
+    _a, b, _c = three(store, clock)
+    w = make()
+    w.select(b, focus_list=True)
+    w._confirm = lambda message, info, ok, then: None  # Cancel
+    key(w, Qt.Key.Key_Delete)
+    assert store.get(b) is not None and w.selected_id() == b and len(w.rows()) == 3
+
+
+def test_keys_in_the_search_or_a_rename_field_do_not_delete(make, store, clock):
+    from PySide6.QtWidgets import QApplication
+
+    _a, b, _c = three(store, clock)
+    w = make()
+    w.select(b, focus_list=True)
+    asked = asks(w)
+    w.search_field.setFocus()
+    assert not w.list_focused()
+    for k in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete, Qt.Key.Key_Return):
+        QApplication.sendEvent(w.search_field, QKeyEvent(QKeyEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
+        key(w, k)  # as if the field had passed it on
+    w.transcript.setFocus()
+    key(w, Qt.Key.Key_Backspace)
+    assert asked == [] and w._renaming is None
+    w.rename_in_list(b)
+    field = w._row(b).edit_field
+    field.setText("Bud")
+    QApplication.sendEvent(field, QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier))
+    key(w, Qt.Key.Key_Delete)
+    assert asked == [] and field.text() == "Bu" and store.get(b) is not None
+    w.edit_title()
+    key(w, Qt.Key.Key_Delete)
+    assert asked == []
+
+
+def test_return_renames_the_row_in_place(make, store, clock):
+    _a, b, _c = three(store, clock)
+    w = make()
+    w.select(b, focus_list=True)
+    key(w, Qt.Key.Key_Return)
+    row = w._row(b)
+    assert w._renaming == b and row.editing and row.edit_field.text() == "B"
+    assert row.edit_field.selectedText() == "B"
+    # The field's text where the title was: the same x, on the same baseline.
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QFontMetricsF
+
+    assert row.edit_field.mapTo(row, QPoint(0, 0)).x() + 2 == L.ROW_PAD_X
+    h, fm = row.edit_field.height(), QFontMetricsF(row.edit_field.font())
+    baseline = row.edit_field.mapTo(row, QPoint(0, 0)).y() + (h - fm.height()) / 2 + fm.ascent()
+    assert abs(baseline - row.title_baseline()) <= 0.5
+    store.rename(b, "Changed elsewhere")
+    w.tick()
+    assert w._row(b).edit_field is row.edit_field  # a change meanwhile does not sweep the field away
+    row.edit_field.setText("Budget  review")
+    row.edit_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+    assert store.get(b).title == "Budget review" and w._renaming is None
+    assert w._row(b).title == "Budget review" and w.title_view.text == "Budget review"
+    key(w, Qt.Key.Key_Return)
+    w._row(b).edit_field.setText("Other")
+    w._row(b).edit_field.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    assert store.get(b).title == "Budget review" and not w._row(b).editing
+
+
+def test_choosing_another_row_saves_a_rename(make, store, clock):
+    a, b, _c = three(store, clock)
+    w = make()
+    w.rename_in_list(b)
+    w._row(b).edit_field.setText("Saved")
+    w.select(a, focus_list=True)
+    assert store.get(b).title == "Saved" and w._renaming is None and w.selected_id() == a
+
+
+def test_the_hover_delete_shows_and_hides(make, store, clock):
+    _a, b, _c = three(store, clock)
+    w = make()
+    row = w._row(b)
+    assert row.delete.isHidden()
+    row.set_hover(True)
+    assert not row.delete.isHidden() and row.delete.toolTip() == L.DELETE_TIP
+    # Centred on the row's height; its symbol's right edge ROW_PAD_X in from the row's.
+    assert row.delete.y() + row.delete.height() / 2 == pytest.approx(row.height() / 2, abs=0.5)
+    assert row.delete.x() + (L.ROW_ICON_BTN + L.ROW_ICON) / 2 == pytest.approx(row.width() - L.ROW_PAD_X, abs=0.5)
+    row.set_hover(False)
+    assert row.delete.isHidden()
+    asked = asks(w)
+    row.set_hover(True)
+    row.delete.perform_click()
+    assert w.selected_id() == b and len(asked) == 1  # chosen first, so the sheet's "this meeting" is it
+    w.rename_in_list(b)
+    row = w._row(b)
+    row.set_hover(True)
+    assert row.delete.isHidden()  # never on the row being renamed

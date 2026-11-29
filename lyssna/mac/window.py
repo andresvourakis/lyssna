@@ -399,9 +399,9 @@ def _owner_event(owner, kind: str) -> None:
 
 
 def pop_up_menu(rows, x: float, y: float, picked) -> bool:
-    """Open a native menu of `rows` ((title, checked) or (title, checked, enabled) each) with its
-    top-left corner at the global Qt point (x, y), as the legacy player opened its speed and voice
-    menus and the legacy History window its More menu: an NSMenu,
+    """Open a native menu of `rows` ((title, checked) or (title, checked, enabled) each, None for
+    a separator) with its top-left corner at the global Qt point (x, y), as the legacy player
+    opened its speed and voice menus and the legacy History window its More menu: an NSMenu,
     so it has the system's own size, rows and look. It returns once the menu has closed, then
     calls `picked(index)` if a row was chosen. Returns True when the menu was shown, False when
     there is no native menu to show (off Cocoa: the caller draws its own); never raises."""
@@ -417,7 +417,11 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
         target = _menu_target()
         menu = NSMenu.alloc().initWithTitle_("")
         menu.setAutoenablesItems_(False)
-        for index, (title, checked, *rest) in enumerate(rows):
+        for index, row in enumerate(rows):
+            if row is None:
+                menu.addItem_(NSMenuItem.separatorItem())
+                continue
+            title, checked, *rest = row
             item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(str(title), "pick:", "")
             item.setTarget_(target)
             item.setTag_(index)
