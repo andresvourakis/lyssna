@@ -13,6 +13,10 @@ destroy and re-create the native window under the panel (when its screen goes aw
 loses them all; the widget hears a new winId then, and the settings go back on, as they do on
 every order_front.
 
+During a meeting the panels can be left out of screen sharing (hide_from_capture, through
+host.window.set_capture_hidden): every panel, and every one made meanwhile, and a rebuilt native
+window gets it back with its other native settings.
+
 Hover. Where Qt's enter and leave events do not reach a window of an app in the background
 (host.window.WATCHES_MOUSE_ENTER: the Mac), the platform twin watches for the cursor itself:
 watch_enter hears it arrive on one widget (the player's sliver and resting squiggle), and every
@@ -181,6 +185,7 @@ class PanelWindow(QWidget):
                 p.drawImage(QPointF(0, 0), self._shadow_for(shape, owner.margin, p.device().devicePixelRatioF()))
         if owner._paint_surface:
             owner.paint_surface(p, owner.surface_rect())
+        owner.paint_over(p)
         p.end()
 
     def _shadow_for(self, shape: QPainterPath, margin: float, dpr: float) -> QImage:
@@ -240,6 +245,28 @@ def _cursor_pos():
 def _clock() -> float:
     """Seconds for the rebuild cooldown (replaced in the tests)."""
     return time.monotonic()
+
+
+# -- leaving the panels out of screen sharing --------------------------------------------------
+
+_capture_hidden = False  # every panel is left out of screen captures (hide_from_capture)
+
+
+def hide_from_capture(on: bool) -> None:
+    """Leave every floating panel, and every one made from now on, out of screen sharing and
+    screen recordings (host.window.set_capture_hidden), or let them be captured again. A panel
+    whose native window is rebuilt gets the setting back with its other native settings."""
+    global _capture_hidden
+    _capture_hidden = bool(on)
+    for fp in list(_panels):
+        try:
+            host.window.set_capture_hidden(fp.panel, _capture_hidden)
+        except Exception:
+            log.exception("could not change whether a panel is captured")
+
+
+def capture_hidden() -> bool:
+    return _capture_hidden
 
 
 # -- checking every shown panel after a wake ---------------------------------------------------
@@ -376,6 +403,10 @@ class FloatingPanel:
             painter.setPen(QPen(border, 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(self.surface_shape(rect.adjusted(0.5, 0.5, -0.5, -0.5)))
+
+    def paint_over(self, painter: QPainter) -> None:
+        """Paint on the window above the shadow and the surface, in window coordinates (the
+        surface starts `margin` in). Override for a mark beside the content, in the margin."""
 
     def shadow_path(self) -> QPainterPath:
         """What casts the shadow, in surface coordinates: the surface when it is painted, else
@@ -646,9 +677,12 @@ class FloatingPanel:
         window. Qt may rebuild the native window or its styles, so this runs again on show, on a
         new winId (which is also how a re-created native window shows up), on every order_front
         and after every window flag change. The mouse watches go back on too (the twin leaves
-        one it already has alone)."""
+        one it already has alone), and so does leaving the window out of screen captures while
+        hide_from_capture is on."""
         host.window.make_floating(self.panel)
         host.window.set_click_through(self.panel, self._click_through)
+        if _capture_hidden:  # a re-created native window is captured again until told otherwise
+            host.window.set_capture_hidden(self.panel, True)
         for widget, callback in self._enter_watches:
             host.window.watch_mouse_enter(widget, callback)
 

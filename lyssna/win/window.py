@@ -71,6 +71,8 @@ def _user32():
     u.SetWindowLongPtrW.restype = long_ptr
     u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
     u.SetWindowPos.restype = wintypes.BOOL
+    u.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    u.SetWindowDisplayAffinity.restype = wintypes.BOOL
     return u
 
 
@@ -111,6 +113,22 @@ def set_click_through(widget, on: bool) -> None:
         _set_ex_style(_hwnd(widget), WS_EX_TRANSPARENT)
     else:
         _set_ex_style(_hwnd(widget), 0, WS_EX_TRANSPARENT)
+
+
+# SetWindowDisplayAffinity: WDA_EXCLUDEFROMCAPTURE leaves the window out of screen captures
+# (Windows 10 2004 and later); WDA_NONE lets them see it again.
+WDA_NONE = 0x00
+WDA_EXCLUDEFROMCAPTURE = 0x11
+
+
+def set_capture_hidden(widget, on: bool) -> None:
+    """Leave the window out of screen sharing and screen recordings (or let them see it again).
+    Older Windows refuses WDA_EXCLUDEFROMCAPTURE; the window is then captured as before."""
+    try:
+        if not _user32().SetWindowDisplayAffinity(_hwnd(widget), WDA_EXCLUDEFROMCAPTURE if on else WDA_NONE):
+            log.warning("Windows did not change whether the window is captured")
+    except Exception:
+        log.warning("could not change whether the window is captured", exc_info=True)
 
 
 def watch_mouse_enter(widget, callback) -> bool:

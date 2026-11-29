@@ -33,6 +33,12 @@ from widget.winId(). When Qt destroys and re-creates the QWindow under a widget 
 the window's screen goes away), widget.winId() keeps answering the old view, which no longer has
 a window, so every setting here would silently miss the new NSWindow.
 
+set_capture_hidden leaves a window out of screen sharing through its sharingType (none, or the
+default read-only). Measured on macOS 26.5 with a FloatingPanel on screen: with none the window
+was absent from `screencapture -x`, from a ScreenCaptureKit screenshot and from a frame of a
+live ScreenCaptureKit stream of the display (the way call apps share a screen), and present in
+all three with read-only; the window server then lists it with sharing state 0.
+
 Everything is reached through objc messages on the window Qt made, with the AppKit numbers
 written out below, so nothing here imports a Mac framework when the module loads (the
 pretend-Windows import test loads it) and the settings logic can be tested with a stand-in
@@ -168,6 +174,24 @@ def set_click_through(widget, on: bool) -> None:
         win.setIgnoresMouseEvents_(bool(on))
     except Exception:
         log.warning("could not set click-through", exc_info=True)
+
+
+# NSWindowSharingType: none leaves the window out of what other apps capture of the screen,
+# read-only (the default) lets them see it.
+SHARING_NONE = 0
+SHARING_READ_ONLY = 1
+
+
+def set_capture_hidden(widget, on: bool) -> None:
+    """Leave the window out of screen sharing and screen recordings (or let them see it again):
+    the NSWindow's sharingType (see the module docstring for what it was measured to do)."""
+    win = _native_window(widget)
+    if win is None:
+        return
+    try:
+        win.setSharingType_(SHARING_NONE if on else SHARING_READ_ONLY)
+    except Exception:
+        log.warning("could not change whether the window is captured", exc_info=True)
 
 
 def watch_mouse_enter(widget, callback) -> bool:

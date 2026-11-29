@@ -55,6 +55,9 @@ class FakeTwin:
     def set_click_through(self, widget, on):
         self.calls.append(("set_click_through", widget, on))
 
+    def set_capture_hidden(self, widget, on):
+        self.calls.append(("set_capture_hidden", widget, on))
+
     def bring_to_top(self, widget):
         self.calls.append(("bring_to_top", widget))
 
@@ -176,6 +179,81 @@ def test_a_window_missing_from_the_screen_is_logged(qapp, monkeypatch, caplog):
         assert "is_on_screen" in fake.names()
         assert any("not on screen" in r.message for r in caplog.records) is logged, answer
         fp.hide()
+
+
+# -- leaving the panels out of screen sharing ------------------------------------------------
+
+
+@pytest.fixture
+def capture(qapp, monkeypatch):
+    """The panel module with its capture setting off at the start and back off at the end."""
+    from lyssna.ui import panel
+
+    monkeypatch.setattr(panel, "_capture_hidden", False)
+    yield panel
+    panel._capture_hidden = False
+
+
+def test_hiding_from_capture_reaches_every_panel_and_the_ones_made_later(capture, twin):
+    a, b = _panel(), _panel()
+    assert "set_capture_hidden" not in twin.names()  # nothing asked while it is off
+    capture.hide_from_capture(True)
+    assert ("set_capture_hidden", a.panel, True) in twin.calls and ("set_capture_hidden", b.panel, True) in twin.calls
+    assert capture.capture_hidden()
+    c = _panel()
+    assert ("set_capture_hidden", c.panel, True) in twin.calls  # made during a meeting
+    twin.calls.clear()
+    a.order_front()
+    assert ("set_capture_hidden", a.panel, True) in twin.calls  # with every re-apply of the native settings
+    a.hide()
+    twin.calls.clear()
+    capture.hide_from_capture(False)
+    assert {(c[1], c[2]) for c in twin.calls if c[0] == "set_capture_hidden"} >= {(a.panel, False), (b.panel, False),
+                                                                                (c.panel, False)}
+    twin.calls.clear()
+    b.order_front()
+    assert "set_capture_hidden" not in twin.names()
+    b.hide()
+
+
+def test_a_rebuilt_window_is_left_out_of_capture_again(capture, checks, monkeypatch):
+    fake = FakeTwin(on_screen=True)
+    monkeypatch.setattr(host, "window", fake)
+    fp = _panel()
+    fp.show_at(400, 400)
+    capture.hide_from_capture(True)
+    fake.calls.clear()
+    fp._rebuild_window()
+    try:
+        names = fake.names()
+        assert ("set_capture_hidden", fp.panel, True) in fake.calls
+        assert names.index("set_capture_hidden") < len(names) - 1 and names[-1] == "bring_to_top"
+    finally:
+        fp.hide()
+
+
+def test_the_mac_twin_sets_the_sharing_type(monkeypatch):
+    win = FakeNSWindow()
+    monkeypatch.setattr(mac_window, "_native_window", lambda widget: win)
+    mac_window.set_capture_hidden(FakeWidget(), True)
+    assert win.state["sharingType"] == mac_window.SHARING_NONE == 0
+    mac_window.set_capture_hidden(FakeWidget(), False)
+    assert win.state["sharingType"] == mac_window.SHARING_READ_ONLY == 1
+    monkeypatch.setattr(mac_window, "_native_window", lambda widget: None)
+    mac_window.set_capture_hidden(FakeWidget(), True)  # no Cocoa window: nothing to do
+
+
+def test_the_windows_twin_sets_the_display_affinity(monkeypatch, caplog):
+    u = FakeUser32(style=0)
+    monkeypatch.setattr(win_window, "_user32", lambda: u)
+    win_window.set_capture_hidden(FakeWidget(), True)
+    win_window.set_capture_hidden(FakeWidget(), False)
+    assert u.affinity == [(4242, 0x11), (4242, 0)]
+    assert win_window.WDA_EXCLUDEFROMCAPTURE == 0x11 and win_window.WDA_NONE == 0
+    u.refuse = True  # older Windows: refused, said in the log, nothing raised
+    with caplog.at_level(logging.WARNING, logger="lyssna.win.window"):
+        win_window.set_capture_hidden(FakeWidget(), True)
+    assert any("captured" in r.message for r in caplog.records)
 
 
 # -- rebuilding a window the window server dropped -------------------------------------------
@@ -370,7 +448,8 @@ def test_the_twins_offer_the_same_functions():
     assert _public_functions(mac_window) == _public_functions(win_window)
     assert {"make_floating", "set_click_through", "bring_to_top", "is_on_screen", "prepare_app", "hide_dock_icon",
             "activate_app", "set_dark_title_bar", "left_button_down", "popups_over", "front_app",
-            "watch_mouse_enter", "pop_up_menu", "confirm_sheet", "watch_wake"} == _public_functions(mac_window)
+            "watch_mouse_enter", "pop_up_menu", "confirm_sheet", "watch_wake",
+            "set_capture_hidden"} == _public_functions(mac_window)
     assert win_window.watch_wake(lambda: None) is None  # nothing to watch on Windows
     assert win_window.DETECTS_POPUPS is True and mac_window.DETECTS_POPUPS is False
     assert win_window.NATIVE_MENUS is False and mac_window.NATIVE_MENUS is True
@@ -388,6 +467,8 @@ class FakeUser32:
         self.style = style
         self.set_calls: list[int] = []
         self.pos_calls: list[tuple] = []
+        self.affinity: list[tuple] = []
+        self.refuse = False
 
     def GetWindowLongPtrW(self, hwnd, index):
         assert index == win_window.GWL_EXSTYLE
@@ -401,6 +482,10 @@ class FakeUser32:
     def SetWindowPos(self, *args):
         self.pos_calls.append(args)
         return 1
+
+    def SetWindowDisplayAffinity(self, hwnd, affinity):
+        self.affinity.append((hwnd, affinity))
+        return 0 if self.refuse else 1
 
 
 class FakeWidget:
@@ -640,6 +725,9 @@ class FakeNSWindow:
         if self.prevents_raises:
             raise AttributeError("gone")
         self.state["preventsActivation"] = v
+
+    def setSharingType_(self, v):
+        self.state["sharingType"] = v
 
 
 PUBLIC = {"styleMask": 0x80, "becomesKeyOnlyIfNeeded": True, "level": 25, "collectionBehavior": 0x111,
