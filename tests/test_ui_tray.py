@@ -254,6 +254,27 @@ def test_settings_menu(tray):
     assert "Cartesia Sonic…" in keys
 
 
+def test_ask_to_record_calls_shows_where_the_computer_can_tell_and_is_persisted(make_tray, monkeypatch):
+    started = []
+    watcher = types.SimpleNamespace(start=lambda: started.append("start"), stop=lambda: started.append("stop"))
+    monkeypatch.setattr(host, "calls", types.SimpleNamespace(AVAILABLE=True, Watcher=lambda *a, **k: watcher),
+                        raising=False)
+    tray = make_tray()
+    assert rows(tray.settings_menu)[:4] == ["Play Button on Selection", "Auto-hide Squiggle", "Squiggle Wave",
+                                            rules.DETECT_CALLS_TITLE]
+    item = find(tray.settings_menu, rules.DETECT_CALLS_TITLE)
+    assert item.isCheckable() and item.isChecked()
+    item.trigger()
+    assert not item.isChecked() and config.load()["meeting"]["detect_calls"] is False
+    item.trigger()
+    assert item.isChecked() and config.load()["meeting"]["detect_calls"] is True and started == ["start"]
+
+
+def test_ask_to_record_calls_is_hidden_where_the_computer_cannot_tell(tray):
+    assert rules.DETECT_CALLS_TITLE not in rows(tray.settings_menu)
+    assert visibility(MenuState(calls=True))["detect_calls"] and not visibility(MenuState())["detect_calls"]
+
+
 def test_local_only_hides_online_rows_and_api_keys(tray):
     tray.ctl.set_local_only(True)
     tray._refresh_checks()

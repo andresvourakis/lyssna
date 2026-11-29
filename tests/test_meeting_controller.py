@@ -12,6 +12,9 @@ from test_dictation_controller import FakePipeline, FakeReader, FakeRecorder, Fa
 
 from lyssna import config, controller, host
 from lyssna.controller import (
+    CALL_ENDED,
+    CALL_KEY,
+    CALL_OFFER_SECONDS,
     COPY_MESSAGE,
     MEETING_ASK_MIC,
     MEETING_BUSY,
@@ -23,6 +26,7 @@ from lyssna.controller import (
     MESSAGE_COPIED,
     NO_MIC,
     OPEN_SETTINGS,
+    RECORD,
     START_MEETING,
     Controller,
 )
@@ -402,3 +406,193 @@ def test_the_socket_command(ctl):
     assert ctl.dispatch({"cmd": "meeting", "value": "stop"})["status"]["meeting"]["state"] in ("processing", "done")
     assert ctl.dispatch({"cmd": "meeting", "value": "stop"})["ok"] is False
     assert ctl.dispatch({"cmd": "meeting", "value": "dance"})["ok"] is False
+
+
+# -- calls --------------------------------------------------------------------------------------
+
+
+class FakeCalls:
+    """host.calls with a Watcher that records start and stop and never polls."""
+
+    AVAILABLE = True
+
+    def __init__(self):
+        self.watchers = []
+
+    def Watcher(self, on_change, interval=2.0, every_poll=False, backend=None):  # named as the module's class
+        w = types.SimpleNamespace(on_change=on_change, every_poll=every_poll, started=0, stopped=0)
+        w.start = lambda: setattr(w, "started", w.started + 1)
+        w.stop = lambda: setattr(w, "stopped", w.stopped + 1)
+        self.watchers.append(w)
+        return w
+
+
+ZOOM_CALLER = types.SimpleNamespace(bundle_id="us.zoom.xos", app_bundle_id="")
+CHROME_CALLER = types.SimpleNamespace(bundle_id="com.google.Chrome.helper", app_bundle_id="com.google.Chrome")
+WISPR_CALLER = types.SimpleNamespace(bundle_id="com.electron.wispr-flow.helper", app_bundle_id="com.electron.wispr-flow")
+
+
+@pytest.fixture
+def fake_calls(monkeypatch):
+    calls = FakeCalls()
+    monkeypatch.setattr(host, "calls", calls, raising=False)
+    return calls
+
+
+def poll(c, start, stop, callers, step=2.0):
+    """What the watcher does: the callers every `step` seconds, from `start` to `stop`."""
+    t = start
+    while t <= stop + 1e-9:
+        c._calls_polled(callers, now=t)
+        t += step
+
+
+def offers(c):
+    return [t for t in c.toasts if t.key == CALL_KEY and t.action == RECORD]
+
+
+def test_the_call_watch_starts_at_launch_and_stops_at_quit(ctl, fake_calls):
+    ctl.start_call_watch()
+    ctl.start_call_watch()  # once
+    [w] = fake_calls.watchers
+    assert w.started == 1 and w.every_poll and w.on_change == ctl._calls_polled
+    ctl.shutdown()
+    assert w.stopped == 1
+
+
+def test_no_call_watch_where_the_computer_cannot_tell(ctl, fake_calls):
+    fake_calls.AVAILABLE = False
+    ctl.start_call_watch()
+    assert fake_calls.watchers == [] and not ctl.calls_available()
+
+
+def test_the_option_off_means_no_watch_and_turning_it_on_starts_one(ctl, fake_calls):
+    ctl.set_detect_calls(False)
+    ctl.start_call_watch()
+    assert fake_calls.watchers == []
+    assert config.load()["meeting"]["detect_calls"] is False
+    ctl.set_detect_calls(True)
+    [w] = fake_calls.watchers
+    assert w.started == 1 and config.load()["meeting"]["detect_calls"] is True
+    ctl.set_detect_calls(False)
+    assert w.stopped == 1
+
+
+def test_the_option_is_read_from_the_config(ctl):
+    assert ctl.detect_calls_enabled is True
+    config.update(**{"meeting.detect_calls": False})
+    assert Controller().detect_calls_enabled is False
+
+
+def test_a_call_gets_one_offer_whose_record_starts_a_meeting(ctl):
+    seen_before()
+    poll(ctl, 0.0, 4.0, [ZOOM_CALLER])
+    assert offers(ctl) == []
+    poll(ctl, 6.0, 120.0, [ZOOM_CALLER])
+    [offer] = offers(ctl)
+    assert offer.text == "Call in Zoom. Record it?" and offer.seconds == CALL_OFFER_SECONDS
+    assert offer.on_action == ctl.meeting_start  # the normal path: consent, permissions, models
+    offer.on_action()
+    settle(ctl)
+    assert ctl.meeting.state == "recording" and MEETING_TOLD in texts(ctl)
+
+
+def test_a_browser_call_is_named_by_the_browser(ctl):
+    poll(ctl, 0.0, 6.0, [CHROME_CALLER])
+    assert [t.text for t in offers(ctl)] == ["Call in Chrome. Record it?"]
+
+
+def test_record_goes_through_the_first_use_steps(ctl):
+    asked = []
+    ctl.on_meeting_consent = asked.append
+    poll(ctl, 0.0, 6.0, [ZOOM_CALLER])
+    offers(ctl)[0].on_action()
+    assert len(asked) == 1 and ctl.meeting.state == "idle"  # the reminder shows first
+
+
+def test_unknown_apps_never_get_an_offer(ctl):
+    poll(ctl, 0.0, 300.0, [WISPR_CALLER])
+    assert offers(ctl) == []
+
+
+def test_no_offer_while_the_option_is_off(ctl):
+    ctl.set_detect_calls(False)
+    poll(ctl, 0.0, 60.0, [ZOOM_CALLER])
+    assert offers(ctl) == []
+
+
+def test_no_offer_while_dictating_and_one_after(ctl, monkeypatch):
+    monkeypatch.setattr(ctl, "dictating", lambda: True)
+    poll(ctl, 0.0, 20.0, [ZOOM_CALLER])
+    assert offers(ctl) == []
+    monkeypatch.setattr(ctl, "dictating", lambda: False)
+    poll(ctl, 22.0, 30.0, [ZOOM_CALLER])
+    assert len(offers(ctl)) == 1
+
+
+def test_no_offer_while_a_meeting_records(ctl):
+    seen_before()
+    ctl.meeting_start()
+    settle(ctl)
+    poll(ctl, 0.0, 60.0, [ZOOM_CALLER])
+    assert offers(ctl) == []
+
+
+def test_no_offer_while_a_transcript_is_written(ctl, monkeypatch):
+    monkeypatch.setattr(type(ctl.meeting), "status", property(lambda self: meeting_session.MeetingStatus(state="processing")))
+    poll(ctl, 0.0, 60.0, [ZOOM_CALLER])
+    assert offers(ctl) == []
+
+
+def test_a_meeting_recorded_during_a_call_stops_when_the_call_ends(ctl):
+    seen_before()
+    poll(ctl, 0.0, 6.0, [ZOOM_CALLER])
+    offers(ctl)[0].on_action()
+    settle(ctl)
+    poll(ctl, 8.0, 100.0, [ZOOM_CALLER])
+    assert ctl.meeting.state == "recording"
+    poll(ctl, 102.0, 118.0, [])  # the call app let go less than 20 s ago
+    assert ctl.meeting.state == "recording"
+    poll(ctl, 120.0, 120.0, [])
+    assert ctl.meeting.state in ("processing", "done")
+    assert texts(ctl)[-1] == CALL_ENDED and ctl.toasts[-1].key == CALL_KEY
+
+
+def test_a_call_that_starts_during_a_meeting_stops_it_when_it_ends(ctl):
+    seen_before()
+    ctl.meeting_start()
+    settle(ctl)
+    poll(ctl, 0.0, 30.0, [])
+    poll(ctl, 32.0, 60.0, [ZOOM_CALLER])
+    poll(ctl, 62.0, 80.0, [])
+    assert ctl.meeting.state in ("processing", "done") and texts(ctl)[-1] == CALL_ENDED
+
+
+def test_a_meeting_with_no_call_in_sight_is_never_stopped(ctl):
+    seen_before()
+    ctl.meeting_start()
+    settle(ctl)
+    poll(ctl, 0.0, 600.0, [])
+    poll(ctl, 602.0, 700.0, [WISPR_CALLER])
+    assert ctl.meeting.state == "recording" and CALL_ENDED not in texts(ctl)
+
+
+def test_a_meeting_started_after_a_call_ended_is_not_stopped_by_the_next_quiet(ctl):
+    seen_before()
+    poll(ctl, 0.0, 30.0, [ZOOM_CALLER])
+    poll(ctl, 32.0, 60.0, [])  # that call is over
+    ctl.meeting_start()
+    settle(ctl)
+    poll(ctl, 62.0, 200.0, [])
+    assert ctl.meeting.state == "recording"
+
+
+def test_a_meeting_stopped_by_hand_is_left_alone_when_the_call_ends(ctl):
+    seen_before()
+    poll(ctl, 0.0, 6.0, [ZOOM_CALLER])
+    offers(ctl)[0].on_action()
+    settle(ctl)
+    poll(ctl, 8.0, 20.0, [ZOOM_CALLER])
+    ctl.meeting_stop()
+    poll(ctl, 22.0, 60.0, [])
+    assert CALL_ENDED not in texts(ctl)

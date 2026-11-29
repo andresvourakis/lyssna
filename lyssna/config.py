@@ -57,7 +57,7 @@ DEFAULTS: dict = {
                   # the dictation keys read host.DICTATION_DOUBLE_TAP_DEFAULT when it is missing.
                   **({"double_tap": True} if host.DICTATION_DOUBLE_TAP_DEFAULT else {})},
     "parakeet": {"model": "v2"},
-    "meeting": {"keep_audio": False, "silence_minutes": 10, "max_hours": 3},
+    "meeting": {"keep_audio": False, "silence_minutes": 10, "max_hours": 3, "detect_calls": True},
 }
 
 TEMPLATE = """# Lyssna configuration. Restart the app after editing hotkeys; everything else is read on the fly.
@@ -181,6 +181,7 @@ model = "v2"                     # v2 (English) or v3 (also Spanish, Swedish and
 keep_audio = false               # true = keep the recording after the transcript is made
 silence_minutes = 10             # stop by itself after this many minutes with nobody talking. 0 = never
 max_hours = 3                    # stop by itself after this many hours
+detect_calls = true              # offer to record when a call app (Zoom, Teams, a browser...) uses the microphone
 """
 
 if host.IS_WINDOWS:  # the same file, with the Windows places and without the Mac's own voice

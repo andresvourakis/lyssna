@@ -41,6 +41,7 @@ from ..controller import Notice
 from ..dictation import cleaners, transcribers
 from ..meeting.session import MeetingStatus
 from ..menu import (
+    DETECT_CALLS_TITLE,
     DICTATE_HEADER,
     KEY_MENU_LABELS,
     LISTEN_HEADER,
@@ -480,6 +481,7 @@ class Tray:
         self.item_button = self._action(s, "Play Button on Selection", self._toggle_button, "button", checkable=True)
         self.item_auto_hide = self._action(s, "Auto-hide Squiggle", self._toggle_auto_hide, checkable=True)
         self.item_wave = self._action(s, "Squiggle Wave", self._toggle_wave, checkable=True)
+        self.item_detect_calls = self._action(s, DETECT_CALLS_TITLE, self._toggle_detect_calls, checkable=True)
         self.item_local = self._action(s, local_only_title(False), self._toggle_local_only, checkable=True)
         self._build_api_keys(s)
         s.addSeparator()
@@ -570,6 +572,10 @@ class Tray:
     def _toggle_wave(self) -> None:
         self.ctl.set_wave(not self.ctl.wave_enabled)
         self.on_wave(self.ctl.wave_enabled)
+        self._refresh_checks()
+
+    def _toggle_detect_calls(self) -> None:
+        self.ctl.set_detect_calls(not self.ctl.detect_calls_enabled)
         self._refresh_checks()
 
     def _toggle_local_only(self) -> None:
@@ -794,6 +800,7 @@ class Tray:
         self.item_button.setChecked(self.ctl.selection_button_enabled)
         self.item_auto_hide.setChecked(self.ctl.auto_hide_enabled)
         self.item_wave.setChecked(self.ctl.wave_enabled)
+        self.item_detect_calls.setChecked(self.ctl.detect_calls_enabled)
         managed = self.ctl.local_only_managed()
         self.item_local.setChecked(self.ctl.local_only())
         self.item_local.setText(local_only_title(managed))
@@ -809,12 +816,14 @@ class Tray:
         state = MenuState(player=self.ctl.status.state, downloading=self._downloading, message=self.ctl.message,
                           has_voices=bool(self.ctl.voices()), usage_line=usage_line, local_only=self.ctl.local_only(),
                           dictation=self.ctl.dictation.state, whats_new=self.whats_new_pending,
-                          support=support.enabled(), meeting=self.ctl.meeting_status.state)
+                          support=support.enabled(), meeting=self.ctl.meeting_status.state,
+                          calls=self.ctl.calls_available())
         shown = visibility(state)
         for item, key in ((self.item_now, "now_playing"), *((t, "transport") for t in self.transport_items),
                           (self.voice_menu.menuAction(), "voice"), (self.item_usage, "usage"),
                           (self.key_menu.menuAction(), "api_keys"), (self.item_whats_new, "whats_new"),
-                          (self.item_support, "support"), (self.item_meeting_progress, "meeting_progress")):
+                          (self.item_support, "support"), (self.item_meeting_progress, "meeting_progress"),
+                          (self.item_detect_calls, "detect_calls")):
             if item.isVisible() != shown[key]:
                 item.setVisible(shown[key])
         if self.item_warning.isVisible() != self.warning:
@@ -900,6 +909,7 @@ class _PreviewController:
         self.selection_button_enabled = True
         self.auto_hide_enabled = True
         self.wave_enabled = True
+        self.detect_calls_enabled = True
         self._local = state.get("local_only", False)
         self._managed = state.get("managed", False)
         self._keys = set(state.get("keys", ()))
@@ -922,6 +932,9 @@ class _PreviewController:
 
     def local_only_managed(self) -> bool:
         return self._managed
+
+    def calls_available(self) -> bool:
+        return False  # a preview draws the Settings menu the same on every computer
 
     def provider_configured(self, name: str) -> bool:
         cls = REGISTRY[name]

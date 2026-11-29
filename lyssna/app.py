@@ -228,6 +228,7 @@ class LyssnaApp:
             self.tray.show_permission_warning()
         self.ctl.warm_dictation()  # gets the microphone ready if access was already granted
         self.ctl.resume_meetings()  # the transcripts of meetings the last run left unfinished
+        self.ctl.start_call_watch()  # offers to record a call when a call app uses the microphone
 
         self.tray.show()
         later(1.0, self._welcome_once)
