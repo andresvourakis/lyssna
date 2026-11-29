@@ -19,8 +19,10 @@ What differs from the Mac's legacy wiring, and why:
     builds lyssna.mac.pushtotalk.PushToTalk by hand).
   * Shutdown also runs on Ctrl+C in a console, on Windows session end and when Qt quits, once,
     and cancels the deferred calls still waiting, so none fires after Qt is gone.
-  * Meetings (new here, not in the legacy app): the meeting hotkey and menu rows, the indicator
-    beside the pill, the consent reminder before the first meeting, and the Meetings window.
+  * Meetings (new here, not in the legacy app): the meeting hotkey and menu rows, the meeting
+    in the pill (its own form, and a red dot on the others while it records), the "Transcript
+    ready" toast, the floating panels left out of screen sharing while it records, the consent
+    reminder before the first meeting, and the Meetings window.
 
 On a Mac host hands out the Mac taps, capture and player, which have the same public surface
 (the taps start on the main thread, and their points are already Qt logical, which the
@@ -93,7 +95,6 @@ class LyssnaApp:
     fakes."""
 
     def __init__(self, instance=None, *, events=None, capture=None, control_server=None):
-        from .ui.meeting_indicator import MeetingIndicator
         from .ui.mini_player import MiniPlayer
         from .ui.selection_button import SelectionButton
         from .ui.toast import Tip, Toast
@@ -127,6 +128,7 @@ class LyssnaApp:
                 "dictate": lambda: self.ctl.dictation_start(hands_free=True), "dictate_stop": self.ctl.dictation_stop,
                 "dictate_cancel": self.ctl.dictation_cancel, "dictation_layout": self.ctl.save_dictation_layout,
                 "read_selection": self._speak_from_hotkey, "history": self.show_history,
+                "meeting_start": self.ctl.meeting_start, "meeting_stop": self.ctl.meeting_stop,
             }
             mp.voices_fn = lambda: (self.ctl.voices(), self.ctl.current_voice())
             mp.layout = self.ctl.player_layout()
@@ -138,6 +140,8 @@ class LyssnaApp:
             self.tray.on_wave = mp.set_wave
             mp.key_name = key_name(str(self.ctl.cfg.get("dictation", {}).get("hotkey", host.DICTATION_KEY_DEFAULT)))
             mp.read_key = pretty(hk["speak"])
+            mp.meeting_key = pretty(hk["meeting"])
+            mp.meeting_auto_hide = self._meeting_option("hide_indicator")
             mp.tip = Tip()
             self.ctl.subscribe(mp.update)
             self.ctl.subscribe_dictation(mp.dictation_update)
@@ -150,12 +154,10 @@ class LyssnaApp:
         self.toast = Toast()
         # Always queued, never inline, as on the Mac.
         self.ctl.subscribe_toast(lambda notice: queued(self._present_toast, notice))
-        # Meetings: the indicator beside the pill, the consent reminder, copying the chat message
-        self.meeting_indicator = MeetingIndicator()
-        self.meeting_indicator.on_stop = self.ctl.meeting_stop
-        self.meeting_indicator.on_open = self.show_meetings
-        self.meeting_indicator.anchor_fn = self._pill_spot
-        self.ctl.subscribe_meeting(lambda st: on_main(self.meeting_indicator.update, st))
+        # Meetings: the meeting in the pill, its toasts, the consent reminder, copying the chat message
+        self._meeting_seen: tuple = ()  # the last (state, session, meeting id), so the main thread hears each change once
+        self._meeting_told: set[tuple] = set()  # (state, session, meeting id) already said in a toast
+        self.ctl.subscribe_meeting(self._on_meeting)
         self.consent_window = None
         self.ctl.on_meeting_consent = lambda start: on_main(self.show_meeting_consent, start)
         self.ctl.copy_text = lambda text: on_main(_copy_to_clipboard, text)
@@ -272,17 +274,53 @@ class LyssnaApp:
         if self.mini_player and self.mini_player.visible():
             screen = self.mini_player.panel.screen()
             anchor = self.mini_player.toast_anchor()
-        anchor = self.meeting_indicator.toast_anchor(anchor)  # beside the meeting indicator too, never over it
         self.toast.present(notice, screen, anchor)
 
-    def _pill_spot(self) -> tuple:
-        """For the meeting indicator: the pill's screen, its toast_anchor (on an edge) and its
-        frame when it is on screen on no edge (the reading card), as Mac-style rects."""
-        mp = self.mini_player
-        if mp is None or not mp.visible():
-            return None, None, None
-        anchor = mp.toast_anchor()
-        return mp.panel.screen(), anchor, None if anchor is not None else mp.frame_mac()
+    def _meeting_option(self, key: str) -> bool:
+        """A [meeting] switch, read when it is needed (the file is read on the fly)."""
+        section = self.ctl.cfg.get("meeting", {})
+        value = section.get(key) if isinstance(section, dict) else None
+        return bool(config.DEFAULTS["meeting"][key] if value is None else value)
+
+    def _on_meeting(self, st) -> None:
+        """Every MeetingStatus, on whatever thread made it: the pill takes them all (it coalesces
+        them itself); the main thread hears each change of state once."""
+        if self.mini_player:
+            self.mini_player.meeting_update(st)
+        key = (st.state, st.session, st.meeting_id)
+        if key != self._meeting_seen:
+            self._meeting_seen = key
+            on_main(self._meeting_changed, st)
+
+    def _meeting_changed(self, st) -> None:
+        """A meeting started, stopped or finished. While it records Lyssna's floating panels are
+        left out of screen sharing ([meeting] hide_from_screen_sharing); a finished transcript or
+        a failure is said in a toast with Open, which opens the Meetings window on it."""
+        from .ui import panel
+        from .ui.layout.pill import MEETING_FAILED_SECS, MEETING_OPEN, MEETING_READY, MEETING_READY_SECS
+
+        recording = st.state == "recording"
+        if recording and self.mini_player:
+            self.mini_player.meeting_auto_hide = self._meeting_option("hide_indicator")
+        hide = recording and self._meeting_option("hide_from_screen_sharing")
+        if hide != panel.capture_hidden():
+            panel.hide_from_capture(hide)
+            log.info("floating panels %s screen sharing", "left out of" if hide else "back in")
+        if st.state not in ("done", "failed"):
+            return
+        told = (st.state, st.session, st.meeting_id)
+        if told in self._meeting_told:
+            return
+        self._meeting_told.add(told)
+        if st.state == "done":
+            text, seconds = st.message or MEETING_READY, MEETING_READY_SECS
+        else:
+            from .meeting.session import FAILED
+
+            text, seconds = st.message or FAILED, MEETING_FAILED_SECS
+        meeting_id = st.meeting_id
+        action = (MEETING_OPEN, lambda: self.show_meetings(meeting_id)) if meeting_id else ("", None)
+        self.ctl.toast(Notice(text, action[0], action[1], seconds=seconds))
 
     def show_history(self) -> None:
         """The dictation history and the dictionary, made on first use. It reads the shared
@@ -296,7 +334,7 @@ class LyssnaApp:
 
     def show_meetings(self, meeting_id: str = "") -> None:
         """The Meetings window on the shared meetings store, made on first use; with a
-        meeting_id (the indicator's Open), that meeting is shown."""
+        meeting_id (Open on the "Transcript ready" toast), that meeting is shown."""
         try:
             from .ui.meetings_window import MeetingsWindow
         except ImportError:  # built in its own step; until it lands the menu row says so
@@ -388,7 +426,7 @@ class LyssnaApp:
         mp = self.mini_player
         if mp is None or not mp.visible() or mp.dragging():
             return
-        if mp.form in ("rest", "menu"):
+        if mp.form in ("rest", "menu", "meeting", "meeting_open"):
             mp.show_idle(linger=False)
         else:
             mp.place()
@@ -428,7 +466,7 @@ class LyssnaApp:
 
     def _is_over_our_ui(self, p: Point) -> bool:
         """`p` comes from the mouse hook, in physical pixels, which contains_screen_point takes."""
-        for panel in (self.selection_button, self.mini_player, self.toast, self.meeting_indicator):
+        for panel in (self.selection_button, self.mini_player, self.toast):
             if panel is not None and panel.contains_screen_point(p.x, p.y):
                 return True
         return False
@@ -455,7 +493,6 @@ class LyssnaApp:
             x, y, w, h = panel.frame_mac()
             return {"x": x, "y": y, "w": w, "h": h}
         return {**reply, "selection_button": frame(self.selection_button), "mini_player": frame(self.mini_player),
-                "meeting_indicator": frame(self.meeting_indicator),
                 "dock": self.mini_player.dock if self.mini_player else "",
                 "dictation": {"keys": self.ctl.push_to_talk is not None, "pieces": _dictation_pieces(),
                               "cleanup_model": _cleanup_model()}}

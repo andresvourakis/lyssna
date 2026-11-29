@@ -139,7 +139,8 @@ def test_dictation_key_defaults_come_from_host_and_the_mac_keeps_fn():
 
 def test_meeting_defaults_and_template():
     template = tomllib.loads(config.TEMPLATE)
-    assert config.DEFAULTS["meeting"] == template["meeting"] == {"keep_audio": False, "silence_minutes": 10, "max_hours": 3}
+    assert config.DEFAULTS["meeting"] == template["meeting"] == {"keep_audio": False, "silence_minutes": 10, "max_hours": 3,
+                                                                 "hide_indicator": False, "hide_from_screen_sharing": True}
     hotkeys = {k: v for k, v in config.DEFAULTS["hotkeys"].items()}
     assert hotkeys["meeting"] == template["hotkeys"]["meeting"] == "ctrl+alt+m"
     assert len(set(hotkeys.values())) == len(hotkeys)  # no two actions on one key

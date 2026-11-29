@@ -520,14 +520,70 @@ def test_losing_the_pipe_race_counts_as_a_second_launch(make_app, monkeypatch):
 # -- meetings ------------------------------------------------------------------------------------
 
 
-def test_meeting_status_reaches_the_indicator_on_the_main_thread(lyssna, monkeypatch):
-    seen = []
-    monkeypatch.setattr(lyssna.meeting_indicator, "update", lambda st: seen.append((st.state, threading.current_thread())))
-    threading.Thread(target=lyssna.ctl.meeting._emit).start()  # observers are called on any thread
-    pump(lambda: seen)
-    assert seen == [("idle", threading.main_thread())]
-    assert lyssna.meeting_indicator.on_stop == lyssna.ctl.meeting_stop
-    assert lyssna.meeting_indicator.on_open == lyssna.show_meetings
+def _meeting(state, session=1, meeting_id="m1", **kw):
+    from lyssna.meeting.session import MeetingStatus
+
+    return MeetingStatus(state=state, session=session, meeting_id=meeting_id, **kw)
+
+
+def test_meeting_status_reaches_the_pill_and_the_main_thread_once_per_change(lyssna, monkeypatch):
+    pill, main = [], []
+    monkeypatch.setattr(lyssna.mini_player, "meeting_update", lambda st: pill.append((st.state, st.seconds)))
+    monkeypatch.setattr(lyssna, "_meeting_changed", lambda st: main.append((st.state, threading.current_thread())))
+
+    def worker():
+        for seconds in (0.1, 0.2, 0.3):  # ticks of one recording
+            lyssna._on_meeting(_meeting("recording", seconds=seconds))
+        lyssna._on_meeting(_meeting("processing", seconds=0.3))
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    pump(lambda: len(main) == 2)
+    assert pill == [("recording", 0.1), ("recording", 0.2), ("recording", 0.3), ("processing", 0.3)]
+    assert main == [("recording", threading.main_thread()), ("processing", threading.main_thread())]
+    assert lyssna.mini_player.actions["meeting_start"] == lyssna.ctl.meeting_start
+    assert lyssna.mini_player.actions["meeting_stop"] == lyssna.ctl.meeting_stop
+    assert lyssna.mini_player.meeting_key == hotkeys.pretty(lyssna.ctl.cfg["hotkeys"]["meeting"])
+
+
+def test_a_finished_transcript_is_a_toast_with_open_once(lyssna, monkeypatch):
+    from lyssna.ui.layout.pill import MEETING_FAILED_SECS, MEETING_OPEN, MEETING_READY, MEETING_READY_SECS
+
+    toasts, opened = [], []
+    monkeypatch.setattr(Controller, "toast", lambda self, notice: toasts.append(notice))
+    monkeypatch.setattr(lyssna, "show_meetings", lambda meeting_id="": opened.append(meeting_id))
+    lyssna._meeting_changed(_meeting("done", meeting_id="m7"))
+    lyssna._meeting_changed(_meeting("done", meeting_id="m7"))  # the same again: said once
+    assert [(n.text, n.action, n.seconds) for n in toasts] == [(MEETING_READY, MEETING_OPEN, MEETING_READY_SECS)]
+    toasts[0].on_action()
+    assert opened == ["m7"]
+    lyssna._meeting_changed(_meeting("done", session=2, meeting_id="m8", message="Nobody was heard in this meeting."))
+    lyssna._meeting_changed(_meeting("failed", session=3, meeting_id="m9", message="The transcript could not be made."))
+    lyssna._meeting_changed(_meeting("failed", session=4, meeting_id="", message="The meeting could not start."))
+    assert [(n.text, n.action) for n in toasts[1:]] == [("Nobody was heard in this meeting.", MEETING_OPEN),
+                                                       ("The transcript could not be made.", MEETING_OPEN),
+                                                       ("The meeting could not start.", "")]
+    assert toasts[2].seconds == MEETING_FAILED_SECS
+    for st in ("recording", "processing", "idle"):
+        lyssna._meeting_changed(_meeting(st, session=5))
+    assert len(toasts) == 4
+
+
+@pytest.mark.parametrize("option", [True, False])
+def test_the_panels_leave_screen_sharing_only_while_a_meeting_records(lyssna, monkeypatch, option):
+    from lyssna.ui import panel
+
+    calls = []
+    monkeypatch.setattr(panel, "hide_from_capture", lambda on: (calls.append(on), monkeypatch.setattr(panel, "_capture_hidden", on)))
+    monkeypatch.setattr(panel, "_capture_hidden", False)
+    lyssna.ctl.cfg.setdefault("meeting", {})["hide_from_screen_sharing"] = option
+    lyssna.ctl.cfg["meeting"]["hide_indicator"] = True
+    lyssna._meeting_changed(_meeting("recording"))
+    assert lyssna.mini_player.meeting_auto_hide is True  # read when a meeting starts
+    lyssna._meeting_changed(_meeting("recording", seconds=4.0))
+    lyssna._meeting_changed(_meeting("processing"))
+    lyssna._meeting_changed(_meeting("done"))
+    assert calls == ([True, False] if option else [])
 
 
 def test_the_first_meeting_shows_the_reminder_on_the_main_thread(lyssna, monkeypatch):
@@ -548,33 +604,15 @@ def test_the_reminder_window_starts_the_meeting(lyssna):
     w.deleteLater()
 
 
-def test_a_toast_goes_beside_the_pill_and_the_meeting_indicator(lyssna, monkeypatch):
-    from lyssna.ui.layout.meeting_indicator import toast_anchor
-
+def test_a_toast_goes_beside_the_pill_and_its_meeting_form(lyssna, monkeypatch):
     shown = []
     monkeypatch.setattr(lyssna.toast, "present", lambda notice, screen=None, anchor=None: shown.append(anchor))
     monkeypatch.setattr(lyssna.mini_player, "visible", lambda: True)
-    anchor = ((600.0, 0.0, 80.0, 12.0), "bottom")
+    anchor = ((1396.0, 400.0, 44.0, 76.0), "right")
     monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: anchor)
-    ind = lyssna.meeting_indicator
-    monkeypatch.setattr(ind, "visible", lambda: True)
-    ind.kind = "recording"
-    monkeypatch.setattr(ind, "frame_mac", lambda: (760.0, 28.0, 120.0, 44.0))
     lyssna.ctl.toast(Notice("Hello"))
     pump(lambda: shown)
-    assert shown == [toast_anchor((760.0, 28.0, 120.0, 44.0), anchor)]
-    ind.kind = None
-
-
-def test_the_indicator_follows_the_pill(lyssna, monkeypatch):
-    assert lyssna._pill_spot() == (None, None, None) or lyssna.mini_player.visible()
-    monkeypatch.setattr(lyssna.mini_player, "visible", lambda: True)
-    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: None)
-    monkeypatch.setattr(lyssna.mini_player, "frame_mac", lambda: (1.0, 2.0, 3.0, 4.0))
-    assert lyssna._pill_spot()[1:] == (None, (1.0, 2.0, 3.0, 4.0))  # the reading card: avoided, not followed
-    anchor = ((6.0, 400.0, 34.0, 118.0), "left")
-    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: anchor)
-    assert lyssna._pill_spot()[1:] == (anchor, None)
+    assert shown == [anchor]
 
 
 def test_the_meetings_window_says_so_while_it_is_not_built(lyssna, monkeypatch):
@@ -620,4 +658,4 @@ def test_the_meeting_hotkey_and_the_ui_reply(lyssna):
     assert lyssna.keyboard.bound[lyssna.ctl.cfg["hotkeys"]["meeting"]] == lyssna.ctl.meeting_toggle
     assert lyssna.tray.on_meetings == lyssna.show_meetings
     reply = lyssna.ctl.dispatch({"cmd": "ui"})
-    assert reply["meeting_indicator"] is None
+    assert "meeting_indicator" not in reply and reply["mini_player"] is None

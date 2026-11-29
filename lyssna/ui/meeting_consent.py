@@ -13,7 +13,7 @@ Recording or Cancel. Pressing Start is the confirmation; the controller remember
 
 Every text's first glyph and the box's outer edge share one left edge (labels are placed by
 their ink, window.ink_left); the box and Start Recording end on one right edge. The words and
-measurements are in layout/meeting_indicator.py. A normal titled window: it takes the keyboard
+measurements are in layout/meeting_consent.py. A normal titled window: it takes the keyboard
 (Return starts, Escape cancels) and closing it is Cancel."""
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..controller import MEETING_CHAT_MESSAGE
 from . import theme
-from .layout.meeting_indicator import (
+from .layout.meeting_consent import (
     CONSENT_BODY,
     CONSENT_BODY_LINE_H,
     CONSENT_BODY_SIZE,
