@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -234,11 +235,15 @@ class MeetingRow(Item):
     def mousePressEvent(self, ev) -> None:
         if ev.button() == Qt.MouseButton.LeftButton:
             ev.accept()
+            self.owner._clicks.pressed(self)
             return
         super().mousePressEvent(ev)
 
     def mouseReleaseEvent(self, ev) -> None:
-        if ev.button() == Qt.MouseButton.LeftButton and self.rect().contains(ev.position().toPoint()):
+        inside = self.rect().contains(ev.position().toPoint())
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self.owner._clicks.released(self, inside)
+        if ev.button() == Qt.MouseButton.LeftButton and inside:
             ev.accept()
             self.owner.select(self.meeting_id, focus_list=True)
             return
@@ -272,6 +277,36 @@ class MeetingRow(Item):
             p.setPen(theme.content(L.SNIPPET_ALPHA))
             theme.draw_text_at(p, x, y + sfm.ascent(), snippet, self.sub_font, rest, snippet != self.snippet)
         p.end()
+
+
+class ClickLog:
+    """A short INFO trail of clicks on the list's rows, to find why a click did not choose a
+    meeting on someone's Mac: the press, the release (on the same row widget or not, inside it
+    or not, how long after), how long choosing took, and the list rebuilt meanwhile. Meeting
+    ids only (a date and a random tail), never a title."""
+
+    def __init__(self):
+        self.press: tuple[str, int, float, int] | None = None  # (meeting id, row widget id, time, rebuilds then)
+        self.rebuilds = 0
+
+    def pressed(self, row: MeetingRow) -> None:
+        self.press = (row.meeting_id, id(row), time.perf_counter(), self.rebuilds)
+        log.info("meetings: press on row %s", row.meeting_id)
+
+    def released(self, row: MeetingRow, inside: bool) -> None:
+        if self.press is None:
+            log.info("meetings: release on row %s with no press (inside %s)", row.meeting_id, inside)
+            return
+        meeting_id, widget, t0, rebuilds = self.press
+        self.press = None
+        log.info("meetings: release on row %s after %.0f ms (pressed %s, same row widget %s, inside %s, "
+                 "list rebuilt %d times meanwhile)", row.meeting_id, (time.perf_counter() - t0) * 1000, meeting_id,
+                 widget == id(row), inside, self.rebuilds - rebuilds)
+
+    def rebuilt(self, rows: int) -> None:
+        self.rebuilds += 1
+        if self.press is not None:
+            log.info("meetings: list rebuilt (%d rows) while a row was pressed", rows)
 
 
 class ListDoc(QWidget):
@@ -868,6 +903,7 @@ class MeetingsWindow(LyssnaWindow):
         self._any = False                    # are there meetings at all (whatever the search)
         self._menu: QMenu | None = None
         self.items: list[Item] = []
+        self._clicks = ClickLog()
 
     def _store(self) -> MeetingStore:
         return self.store or store_mod.shared()
@@ -1024,6 +1060,7 @@ class MeetingsWindow(LyssnaWindow):
             item.hide()
             item.deleteLater()  # never at once: the click that asked for this may still be running in it
         self.items = self._list_items()
+        self._clicks.rebuilt(len(self._list))
         for item in self.items:
             item.show()
         self._layout()
@@ -1268,6 +1305,7 @@ class MeetingsWindow(LyssnaWindow):
             self.setFocus(Qt.FocusReason.MouseFocusReason)  # the arrows move in the list from here
         if meeting_id == self._selected and self._meeting is not None and self._meeting.id == meeting_id:
             return
+        t0 = time.perf_counter()
         self._end_edits(save=True)
         self._selected = meeting_id
         for row in self.rows():
@@ -1279,6 +1317,7 @@ class MeetingsWindow(LyssnaWindow):
         if row is not None:
             self.list_scroll.ensureWidgetVisible(row, 0, round(L.HEADER_ABOVE + 16))
         self._show_selected(force=True)
+        log.info("meetings: chose %s in %.1f ms", meeting_id, (time.perf_counter() - t0) * 1000)
 
     def move_selection(self, step: int) -> None:
         ids = [m.id for m in self._list]

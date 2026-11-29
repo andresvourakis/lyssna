@@ -874,3 +874,75 @@ def test_a_meeting_nobody_was_heard_in_has_no_action_row_and_a_centred_line(make
     assert all(b.isHidden() for b in (w.copy_button, w.ai_button, w.export_button))
     block, _lines = w.state._block()
     assert w.state._top(block) == round((w.state.height() - block) / 2)
+
+
+# -- real mouse events on the rows -------------------------------------------------------------
+
+
+def owners_four(store, clock):
+    """The owner's list: three meetings nobody was heard in and one with words."""
+    words = " ".join(["word"] * 100)
+    ids = []
+    for hours, secs, turns in ((5, 8, []), (4, 60, [{"speaker": "me", "start": 0.0, "end": 50.0, "text": words}]),
+                               (3, 2, []), (2, 5, [])):
+        ids.append(add(store, clock, "", NOW - timedelta(hours=hours), turns=turns, seconds=secs))
+    return ids
+
+
+@pytest.fixture
+def shown(make, store, clock):
+    owners_four(store, clock)
+    w = make()
+    w.resize(990, 730)
+    w.show()
+    yield w
+    w.hide()
+
+
+def click(row, travel=(0, 0)):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    c = row.rect().center()
+    QTest.mouseMove(row, c)
+    QTest.mousePress(row, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, c)
+    end = c + QPoint(*travel)
+    if travel != (0, 0):
+        QTest.mouseMove(row, end)
+    QTest.mouseRelease(row, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+
+
+def test_a_real_click_with_a_little_travel_chooses_the_row(shown):
+    w = shown
+    row = w.rows()[2]
+    click(row, travel=(2, 1))  # a hand moves a little between press and release
+    assert w.selected_id() == row.meeting_id and w._row(row.meeting_id).selected
+
+
+def test_ten_alternating_real_clicks_each_choose_their_row_quickly(shown, caplog):
+    import logging
+    import time
+
+    w = shown
+    caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
+    slowest = 0.0
+    for i in range(10):
+        row = w.rows()[(2, 1, 3, 0)[i % 4]]
+        t0 = time.perf_counter()
+        click(row, travel=(1, 1))
+        slowest = max(slowest, time.perf_counter() - t0)
+        assert w.selected_id() == row.meeting_id, i
+        assert w.title_view.text == w._store().get(row.meeting_id).title  # the header follows, empty meetings too
+    assert slowest < 0.05  # a few ms here; generous for slow CI
+    released = [r.getMessage() for r in caplog.records if "release on row" in r.getMessage()]
+    assert len(released) == 10 and all("same row widget True" in m and "inside True" in m for m in released)
+
+
+def test_idle_polling_does_not_recreate_rows(shown):
+    w = shown
+    rows = [id(r) for r in w.rows()]
+    for _ in range(6):
+        w.tick()
+    w.rows()[1].set_hover(True)
+    w.tick()
+    assert [id(r) for r in w.rows()] == rows
