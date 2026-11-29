@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from lyssna import cache, config, download, keystore, policy, support, usage
+from lyssna import cache, config, download, host, keystore, policy, support, usage
 from lyssna.mac import credentials as mac_credentials
 from lyssna.mac import launch_agent, speechy
 from lyssna.providers import kokoro
@@ -230,6 +230,19 @@ def no_computer_sound_check(request, monkeypatch):
     if request.node.module.__name__.endswith("test_mac_sysaudio"):
         return
     monkeypatch.setattr(sysaudio, "_tcc", {})
+
+
+@pytest.fixture(autouse=True)
+def no_call_watch(request, monkeypatch):
+    """Outside the Mac's own call-watch tests, which apps use the microphone is never read from
+    the system: host.calls is the Windows stub (nothing available, a Watcher that does nothing),
+    so no test polls Core Audio and the Settings menu reads the same on every computer. A test
+    that needs calls sets host.calls to a fake of its own."""
+    from lyssna.win import calls as stub
+
+    if request.node.module.__name__.endswith("test_mac_calls"):
+        return
+    monkeypatch.setattr(host, "calls", stub, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -132,7 +132,7 @@ While it records, a small indicator beside the pill shows a red dot, the running
 
 **Meetings…** in the menu opens the Meetings window: your meetings by day, and each transcript with the speaker and time above every turn. Your microphone is "Me" and the others are "Speaker 1", "Speaker 2" and so on. Lyssna does not know their names; click a speaker to rename it everywhere in that meeting. **Copy transcript** copies it as text, **Export…** saves it as Markdown or plain text, and **Copy for AI** copies it with a request for a summary, decisions and action points, to paste into the AI you use.
 
-On the Mac, Lyssna records your microphone and the computer's sound, which needs macOS 14.2 or later and the System Audio Recording permission. On Windows it records only the microphone for now. The speaker labels are less accurate when many people talk over each other, and when you use speakers instead of headphones.
+On the Mac, Lyssna records your microphone and the computer's sound, which needs macOS 14.2 or later and the System Audio Recording permission. On Windows it records only the microphone for now. On the Mac, when a call app such as Zoom, Teams or a browser uses the microphone, Lyssna asks if you want to record the call, and it stops a meeting it recorded during a call when the call ends; it reads only the app's name, never its sound, and you turn this off with **Settings > Ask to Record Calls**. The speaker labels are less accurate when many people talk over each other, and when you use speakers instead of headphones.
 
 ## Voices
 

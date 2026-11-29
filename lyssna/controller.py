@@ -31,6 +31,7 @@ from .dictation import models as dictation_models
 from .dictation.session import DictationSession
 from .dictation.types import DictationResult, DictationStatus
 from .host import capture  # lyssna.mac.capture on the Mac, lyssna.win.capture on Windows
+from .meeting.calls import CallRules
 from .meeting.session import MeetingSession, MeetingStatus
 from .menu import dictation_privacy
 from .player import Reader, Status
@@ -78,6 +79,12 @@ MEETING_MODELS_READY = "The meeting models are ready."
 MEETING_MODELS_FAILED = "The meeting models did not download. Try again."
 START_MEETING = "Start Meeting"
 MEETING_KEY = "meeting"  # the toasts about starting a meeting replace each other in place
+# Calls (see meeting/calls.py): the offer to record one, and the stop when it ends.
+CALL_OFFER = "Call in {app}. Record it?"
+RECORD = "Record"
+CALL_ENDED = "The call ended, so the meeting was stopped."
+CALL_OFFER_SECONDS = 12.0
+CALL_KEY = "call"  # the offer and the stop replace each other in place
 
 
 @dataclass(frozen=True)
@@ -138,6 +145,7 @@ class Controller:
         self._watching_meeting_models = False
         self._meeting_told: set[tuple[int, str]] = set()  # (session, message) already said in a toast
         self.meeting = self._make_meeting()
+        self._init_calls()
         keystore.subscribe(self._keys_read)
         keystore.load(key_sections(), first=self._move_keys_to_keychain)
         self._check_provider()  # at once when the answer is known already (no key needed, or cached)
@@ -618,6 +626,7 @@ class Controller:
         # First, so nothing below can keep it from happening: a meeting recording is closed and
         # kept, and its transcript is made at the next launch.
         self.meeting.shutdown()
+        self.stop_call_watch()
         self.reader.stop()
         kokoro.DOWNLOAD.cancel()  # the partial file stays; the next attempt resumes it
         kokoro.UPGRADE.cancel()
@@ -1242,6 +1251,74 @@ class Controller:
             self.toast(Notice(st.message, action[0], action[1], seconds=10.0))
         else:
             self.toast(Notice(st.message, seconds=8.0))
+
+    # -- calls -------------------------------------------------------------------------
+
+    def _init_calls(self) -> None:
+        """The call watch's state. It starts with start_call_watch(), which the app calls at launch."""
+        self.detect_calls_enabled = bool(self._meeting_section().get("detect_calls", True))
+        self._call_lock = threading.Lock()
+        self._call_rules = CallRules()
+        self._call_watcher = None
+        self._call_session = 0  # the meeting session that recorded during a detected call; 0 for none
+
+    def calls_available(self) -> bool:
+        """This computer can tell which apps use the microphone (host.calls)."""
+        calls = host.calls
+        return calls is not None and bool(calls.AVAILABLE)
+
+    def start_call_watch(self) -> None:
+        """Watch for calls, where this computer can and [meeting] detect_calls is on."""
+        if not (self.detect_calls_enabled and self.calls_available()):
+            return
+        with self._call_lock:
+            if self._call_watcher is not None:
+                return
+            self._call_rules = CallRules()
+            watcher = self._call_watcher = host.calls.Watcher(self._calls_polled, every_poll=True)
+        watcher.start()
+
+    def stop_call_watch(self) -> None:
+        with self._call_lock:
+            watcher, self._call_watcher = self._call_watcher, None
+        if watcher is not None:
+            watcher.stop()  # outside the lock: the watcher's last poll may be waiting for it
+
+    def set_detect_calls(self, enabled: bool) -> None:
+        """Offer to record calls, or stop watching for them. Persisted."""
+        self.detect_calls_enabled = enabled
+        self.cfg = config.update(**{"meeting.detect_calls": enabled})
+        log.info("asking to record calls %s", "on" if enabled else "off")
+        if enabled:
+            self.start_call_watch()
+        else:
+            self.stop_call_watch()
+
+    def _calls_polled(self, callers: list, now: float | None = None) -> None:
+        """On the watcher's thread, after every poll: offer to record a call once, and stop a
+        meeting that recorded during a call when that call ends. A meeting that never saw a
+        call is never stopped here."""
+        now = time.monotonic() if now is None else now
+        st = self.meeting.status
+        recording = st.state == "recording"
+        allowed = self.detect_calls_enabled and st.state != "processing" and not self.dictating()
+        with self._call_lock:
+            event = self._call_rules.update(now, callers, allowed=allowed, recording=recording)
+            if recording and self._call_rules.active:
+                self._call_session = st.session
+            ended = event is not None and event.kind == "ended"
+            stop = ended and recording and self._call_session == st.session
+            if ended:
+                self._call_session = 0
+        if event is None:
+            return
+        if event.kind == "offer":
+            log.info("a call app is using the microphone: offering to record")
+            self.toast(Notice(CALL_OFFER.format(app=event.app), RECORD, self.meeting_start, seconds=CALL_OFFER_SECONDS,
+                              key=CALL_KEY))
+        elif stop and self.meeting_stop():
+            log.info("the call ended: meeting recording stopped")
+            self.toast(Notice(CALL_ENDED, seconds=8.0, key=CALL_KEY))
 
     # -- CLI socket ----------------------------------------------------------------
 

@@ -281,3 +281,12 @@ def test_the_computer_sound_twins_match():
         {"status", "request"}, {"EngineInput": {"open", "close"}})
     for module in ("lyssna.mac.sysaudio", "lyssna.win.sysaudio"):
         assert "AVAILABLE" in _defined(module), module
+
+
+def test_the_call_watch_twins_match():
+    """The controller sees the same call watch on both systems: AVAILABLE, current(), a Caller
+    and a Watcher that starts and stops."""
+    assert _public("lyssna.mac.calls") == _public("lyssna.win.calls") == (
+        {"current"}, {"Caller": set(), "Watcher": {"start", "stop"}})
+    for module in ("lyssna.mac.calls", "lyssna.win.calls"):
+        assert "AVAILABLE" in _defined(module), module

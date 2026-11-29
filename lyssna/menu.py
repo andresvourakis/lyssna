@@ -19,6 +19,7 @@ LISTEN_HEADER = "Listen"
 DICTATE_HEADER = "Dictate"
 MEETING_HEADER = "Meeting"
 MEETINGS_TITLE = "Meetings…"
+DETECT_CALLS_TITLE = "Ask to Record Calls"  # Settings: offer to record when a call app uses the microphone
 RECORDING_MARK = "●"  # beside the menu bar icon while a meeting records, before its running time
 LOCAL_HEADER = f"On this {host.DEVICE}"
 ONLINE_HEADER = "Online, with your API key"
@@ -42,6 +43,7 @@ class MenuState:
     whats_new: bool = False     # an update's note is waiting to be opened
     support: bool = False       # the website has an address to send supporters to
     meeting: str = "idle"       # the meeting session's state
+    calls: bool = False         # this computer can tell which apps use the microphone (host.calls)
 
 
 def visibility(s: MenuState) -> dict[str, bool]:
@@ -56,6 +58,7 @@ def visibility(s: MenuState) -> dict[str, bool]:
         "api_keys": not s.local_only,
         "remove_keys": s.stored_keys,
         "meeting_progress": s.meeting == "processing",  # "Writing the transcript, 40%"
+        "detect_calls": s.calls,  # Settings > Ask to Record Calls
     }
 
 

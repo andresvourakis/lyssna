@@ -125,7 +125,8 @@ MODULES: dict[str, tuple[str | None, str | None]] = {
     "appearance": ("lyssna.mac.appearance", "lyssna.win.appearance"),  # the fonts, their tracking, reduce_motion()
     "mic": ("lyssna.mac.mic", "lyssna.win.mic"),                # the microphone and its permission
     "sysaudio": ("lyssna.mac.sysaudio", "lyssna.win.sysaudio"),  # the computer's sound (meetings), its permission, AVAILABLE
-    "insert": ("lyssna.mac.insert", "lyssna.win.insert"),       # the paste pieces dictation uses
+    "calls": ("lyssna.mac.calls", "lyssna.win.calls"),          # which other apps use the microphone (call detection)
+    "insert": ("lyssna.mac.insert", "lyssna.win.insert"),      # the paste pieces dictation uses
     "field_probe": ("lyssna.mac.fieldprobe", "lyssna.win.fieldprobe"),  # FieldProbe: reads the text field a dictation went into
     "pushtotalk": ("lyssna.mac.pushtotalk", "lyssna.win.pushtotalk"),  # attach(): the dictation key, hold to talk
     "cpu": ("lyssna.mac.cpu", "lyssna.win.cpu"),                # physical_cores(): for the cleanup model's thread count

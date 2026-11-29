@@ -58,7 +58,7 @@ DEFAULTS: dict = {
                   **({"double_tap": True} if host.DICTATION_DOUBLE_TAP_DEFAULT else {})},
     "parakeet": {"model": "v2"},
     "meeting": {"keep_audio": False, "silence_minutes": 10, "max_hours": 3, "hide_indicator": False,
-                "hide_from_screen_sharing": True},
+                "hide_from_screen_sharing": True, "detect_calls": True},
 }
 
 TEMPLATE = """# Lyssna configuration. Restart the app after editing hotkeys; everything else is read on the fly.
@@ -184,6 +184,7 @@ silence_minutes = 10             # stop by itself after this many minutes with n
 max_hours = 3                    # stop by itself after this many hours
 hide_indicator = false           # true = the meeting capsule tucks into the screen edge until the cursor comes near
 hide_from_screen_sharing = true  # true = Lyssna's pill, toasts and buttons are left out of screen sharing during a meeting
+detect_calls = true              # offer to record when a call app (Zoom, Teams, a browser...) uses the microphone
 """
 
 if host.IS_WINDOWS:  # the same file, with the Windows places and without the Mac's own voice
