@@ -8,7 +8,7 @@ import threading
 import time
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 
 from lyssna.player import Status
 from lyssna.ui.layout.pill import (
@@ -87,7 +87,7 @@ def pill(qapp, monkeypatch):
     p._stop_wave_timer()
     for kit in p._kits.values():
         kit["wave"].stop()
-        kit["meeting"].stop()
+        kit["meeting"].stop_motion()
     if p._grow_anim is not None:
         p._grow_anim.stop()
     for panel in (p, p.zone, p.flat_zone):
@@ -1460,7 +1460,7 @@ def meeting_pill(clocked):
 
 @pytest.mark.parametrize("edge", ["left", "right", "bottom"])
 def test_a_meeting_takes_the_squiggles_place_on_each_edge(clocked, edge):
-    from lyssna.ui.layout.pill import CAP_W, MEET_ACROSS, MEET_H, MEET_MARK, MEET_WAVE_AT
+    from lyssna.ui.layout.pill import CAP_W, MEET_ACROSS, MEET_H, MEET_MARK, MEET_WAVE_AT, MEET_WRITE_H
 
     p = clocked
     p.dictation_layout = {"dock": edge, "y": -1.0}
@@ -1486,10 +1486,10 @@ def test_a_meeting_takes_the_squiggles_place_on_each_edge(clocked, edge):
     mark, wave = QRectF(p.meeting.mark.geometry()), QRectF(p.meeting.wave.geometry())
     assert (mark.center().x(), mark.center().y()) == (CAP_W / 2, CAP_W / 2) and mark.width() == MEET_MARK
     if flat:
-        assert wave.left() == MEET_WAVE_AT and wave.right() == MEET_H - (COMPACT_H - 36) / 2
+        assert wave.left() == MEET_WAVE_AT and wave.right() == MEET_WRITE_H - (COMPACT_H - 36) / 2
         assert wave.center().y() == CAP_W / 2
     else:
-        assert wave.top() == MEET_WAVE_AT and wave.bottom() == MEET_H - (COMPACT_H - 36) / 2
+        assert wave.top() == MEET_WAVE_AT and wave.bottom() == MEET_WRITE_H - (COMPACT_H - 36) / 2
         assert wave.center().x() == CAP_W / 2
     assert p.meeting.running and p.meeting.mark.mode == "recording" and p.meeting.wave.mode == "recording"
     assert p.toast_anchor() == (frame(p), edge)
@@ -1554,7 +1554,7 @@ def test_the_red_dot_rule():
 
     assert meeting_badge("card", "recording") and not meeting_badge("card", "processing")
     assert not meeting_badge("card", "idle")
-    for form in ("sliver", "pill", "dictate", "rest", "menu", "meeting", "meeting_open"):
+    for form in ("sliver", "pill", "dictate", "rest", "menu", "meeting"):
         assert not meeting_badge(form, "recording")
 
 
@@ -1584,98 +1584,117 @@ def test_the_red_dot_is_painted_only_on_the_card_while_recording(meeting_pill):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize(("edge", "style"), [("right", "sideways"), ("left", "sideways"), ("bottom", "sideways"),
-                                              ("right", "upright"), ("left", "upright"), ("bottom", "upright")])
-def test_hovering_the_meeting_opens_it_like_the_pill(meeting_pill, edge, style):
-    from lyssna.ui.layout.pill import CAP_W, MEET_H, meeting_open_parts, meeting_start_scale
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+def test_recording_the_capsule_carries_the_stop_disc_where_hands_free_has_finish(meeting_pill, edge):
+    from PySide6.QtCore import QRectF
+
+    from lyssna.ui.layout.pill import FINISH_BOTTOM, FINISH_D, MEET_H
 
     p = meeting_pill
-    p.meeting_open_style = style
     p.dictation_layout = {"dock": edge, "y": -1.0}
     p.show_idle()
-    closed = frame(p)
-    p.mouse_entered()
-    assert p.form == "meeting_open" and p._watch is not None
-    host = p._meeting_open_kit()["meeting_open_host"]
-    assert p.content is host and host.edge == edge
-    lying = edge == "bottom" or style == "sideways"
-    assert host is p._kits[lying]["meeting_open_host"]
-    assert host.scale == pytest.approx(meeting_start_scale(*p._meeting_open_dims))  # it grows from the capsule
-    x, y, w, h = frame(p)
-    form = host.child
-    assert (w, h) == (form.width(), form.height())
-    if lying:
-        assert h == CAP_W and form.stop.isVisibleTo(form)
-    else:
-        assert w > CAP_W and h > MEET_H
-    gap = {"left": x, "right": 1440 - x - w, "bottom": y - 25}[edge]
-    assert gap == DOCK_GAP  # as far in from the edge as the open pill
-    along = (lambda f: f[0] + f[2] / 2) if edge == "bottom" else (lambda f: f[1] + f[3] / 2)
-    assert along(frame(p)) == pytest.approx(along(closed), abs=1)  # centred where the capsule was
-    assert form.time.text() == "12:34"
-    parts = meeting_open_parts(form.time.width() - 4, True, not lying)
-    assert (form.width(), form.height()) == tuple(round(v) for v in parts["size"])
-    settle(p)
-    assert host.scale == 1.0
-    p.cursor = (720.0, 460.0)
-    p._hover_tick()
-    p.clock[0] += HOVER_OUT_DELAY + 1e-6
-    p._hover_tick()
-    settle(p)
-    assert p.form == "meeting" and frame(p) == pytest.approx(closed)
+    cap = p.meeting
+    flat = edge == "bottom"
+    body = QRectF(cap.body.geometry())
+    assert (body.width() if flat else body.height()) == MEET_H
+    assert cap.stop.isVisibleTo(cap) and cap.stop.alpha == 1.0
+    disc = QRectF(cap.stop_disc.geometry()).translated(QRectF(cap.stop.geometry()).topLeft())
+    assert (disc.width(), disc.height()) == (FINISH_D, FINISH_D)
+    trail = MEET_H - (disc.right() if flat else disc.bottom())
+    side = disc.top() if flat else disc.left()
+    assert trail == FINISH_BOTTOM and side == (34 - FINISH_D) / 2
+    # The finish button's twin: same disc, colours, glow and click strip.
+    fin = p._kits[flat]["finish_btn"]
+    assert (cap.stop.diameter, cap.stop.fill, cap.stop.glow, cap.stop.icon_color) == (fin.diameter, fin.fill, fin.glow,
+                                                                                      fin.icon_color)
+    assert cap.stop.size() == fin.size() and cap.stop.icon == "stop.fill"
 
 
-def test_the_open_meeting_keeps_its_length_as_the_seconds_count_and_grows_at_the_hour(meeting_pill):
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+def test_hovering_changes_nothing_in_the_capsule(meeting_pill, edge):
     p = meeting_pill
+    p.dictation_layout = {"dock": edge, "y": -1.0}
+    p.show_idle()
+    before, body = frame(p), p.meeting.body.geometry()
     p.mouse_entered()
+    p.clicked()
     settle(p)
-    form = p._meeting_open_kit()["meeting_open"]
-    first = frame(p)
-    p._set_meeting(meeting(seconds=1999.0))
-    assert form.time.text() == "33:19" and frame(p) == first
-    p._set_meeting(meeting(seconds=4354.0))
-    assert form.time.text() == "1:12:34"
-    x, _y, w, _h = frame(p)
-    assert w > first[2] and x + w == first[0] + first[2]  # longer, still DOCK_GAP from the right edge
+    assert p.form == "meeting" and frame(p) == before and p.meeting.body.geometry() == body
 
 
-def test_the_stop_disc_stops_the_meeting_with_its_tip(meeting_pill):
+def test_the_stop_disc_is_a_click_and_the_wave_a_drag(meeting_pill):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    p = meeting_pill
+    p.show_idle()
+    p.panel.show()
+
+    def press_release(widget, dx=0.0):
+        centre = QPointF(widget.width() / 2, widget.height() / 2)
+        g = widget.mapToGlobal(centre)
+        for kind, at in ((QEvent.Type.MouseButtonPress, g), (QEvent.Type.MouseButtonRelease, g + QPointF(dx, 0))):
+            ev = QMouseEvent(kind, centre, at, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                             Qt.KeyboardModifier.NoModifier)
+            assert p._mouse(widget, ev)
+    press_release(p.meeting.stop)
+    assert ("meeting_stop",) in p.fired
+    assert p.draggable
+    p.fired.clear()
+    press_release(p.meeting.wave)  # a press on the wave that does not travel: no stop, nothing else
+    assert p.fired == []
+
+
+def test_the_stop_tip_shows_the_running_time_and_keeps_ticking(meeting_pill):
     from lyssna.ui.layout.pill import FINISH_D
 
-    shown = []
-
-    class Tip:
-        def show_beside(self, anchor, edge, text, key):
-            shown.append((anchor[2:], edge, text, key))
-
-        def hide(self):
-            shown.append("hidden")
-
+    tip = LaidTip()
     p = meeting_pill
-    p.tip = Tip()
-    p.mouse_entered()
-    settle(p)
-    p._stop_watch()  # the hover poll would read the real cursor, which is not on it
-    stop = p._meeting_open_kit()["meeting_open"].stop
-    assert stop.diameter == FINISH_D and stop.icon == "stop.fill"
-    stop.set_hover(True, animate=False)
+    p.tip = tip
+    p.show_idle()
+    p.meeting.stop.set_hover(True, animate=False)
     pump(0.6)
-    cap = p._meeting_open_kit()["meeting_open"].capsule
-    assert shown == [((cap.width(), FINISH_D), "right", "Stop the meeting", "Ctrl+Alt+M")]
-    stop.perform_click()
-    assert ("meeting_stop",) in p.fired and shown[-1] == "hidden"
+    assert tip.shown == [("Stop the meeting", "Ctrl+Alt+M", "12:34")]
+    assert p._tip_live[0] is p.meeting.stop_disc and FINISH_D == p.meeting.stop_disc.width()
+    p._set_meeting(meeting(seconds=755.0))
+    p._set_meeting(meeting(seconds=4354.0))
+    assert [s[2] for s in tip.shown] == ["12:34", "12:35", "1:12:34"]
+    p.meeting.stop.perform_click()
+    assert ("meeting_stop",) in p.fired and tip.shown[-1] == "hidden"
+    tip.tip.panel.deleteLater()
 
 
-def test_writing_the_transcript_shows_the_percent_without_the_stop(meeting_pill):
+def test_writing_draws_the_far_end_in_and_the_tip_says_how_far(meeting_pill):
+    from lyssna.ui.layout.pill import MEET_H, MEET_WRITE_H
+
+    tip = LaidTip()
     p = meeting_pill
-    p.mouse_entered()
-    settle(p)
-    recording = frame(p)
+    p.tip = tip
+    p.show_idle()
+    before = frame(p)
+    lead = p.meeting.body.geometry().top()
     p._set_meeting(meeting("processing", progress=0.4))
-    form = p._meeting_open_kit()["meeting_open"]
-    assert p.form == "meeting_open" and form.time.text() == "40%" and not form.stop.isVisibleTo(form)
-    assert form.mark.mode == "processing"
-    assert frame(p)[2] < recording[2]
+    assert p._meeting_anim is not None  # drawn in over GROW_SECS, not at once
+    pump(until=lambda: p._meeting_anim is None)
+    cap = p.meeting
+    assert cap.length == MEET_WRITE_H and cap.body.height() == MEET_WRITE_H and not cap.stop.isVisibleTo(cap)
+    assert cap.body.geometry().top() == lead and frame(p) == before  # the leading end and the window stay
+    assert cap.mark.mode == "processing" and cap.wave.mode == "working"
+    p._cursor_on_form = lambda: True
+    p.mouse_entered()
+    pump(0.6)
+    assert tip.shown[-1] == ("Writing the transcript, 40%", "", None)
+    p._set_meeting(meeting("processing", progress=0.55))
+    assert tip.shown[-1] == ("Writing the transcript, 55%", "", None)
+    p.cursor = (720.0, 460.0)
+    p._hover_tick()
+    p.clock[0] += 1.0
+    p._hover_tick()
+    assert tip.shown[-1] == "hidden"
+    p._set_meeting(meeting("done"))
+    p._set_meeting(meeting("recording", session=2))
+    assert p.meeting.length == MEET_H and p.meeting.stop.isVisibleTo(p.meeting)
+    tip.tip.panel.deleteLater()
 
 
 class LaidTip:
@@ -1687,9 +1706,9 @@ class LaidTip:
         self.tip = Tip()
         self.shown = []
 
-    def show_beside(self, anchor, edge, text, key):
-        self.tip.lay_out(anchor, edge, text, key)
-        self.shown.append((text, key))
+    def show_beside(self, anchor, edge, text, key, lead=None):
+        self.tip.lay_out(anchor, edge, text, key, lead or "")
+        self.shown.append((text, key, lead))
 
     def hide(self):
         self.shown.append("hidden")
@@ -1712,7 +1731,7 @@ def _global_mac(widget):
 
 @pytest.mark.parametrize("edge", ["left", "right", "bottom"])
 @pytest.mark.parametrize(("state", "seconds"), [("recording", 754.0), ("recording", 4354.0), ("processing", 754.0)])
-def test_the_tips_sit_beside_the_open_capsule_never_over_it(meeting_pill, edge, state, seconds):
+def test_the_tips_sit_beside_the_capsule_never_over_it(meeting_pill, edge, state, seconds):
     from lyssna.ui.layout.toast import TIP_GAP
 
     p = meeting_pill
@@ -1721,34 +1740,18 @@ def test_the_tips_sit_beside_the_open_capsule_never_over_it(meeting_pill, edge, 
     p.dictation_layout = {"dock": edge, "y": -1.0}
     p._set_meeting(meeting(state, seconds=seconds))
     p.show_idle()
-    p.mouse_entered()
     settle(p)
-    p._stop_watch()  # the hover poll would read the real cursor, which is not on it
-    form = p._meeting_open_kit()["meeting_open"]
     if state == "recording":
-        form.stop.set_hover(True, animate=False)
+        p.meeting.stop.set_hover(True, animate=False)
+    else:
+        p.mouse_entered()
+        p._stop_watch()  # the hover poll would read the real cursor, which is not on it
     pump(0.6)
-    text = "Stop the meeting" if state == "recording" else "Writing the transcript"
-    assert tip.shown == [(text, "Ctrl+Alt+M" if state == "recording" else "")]
-    cap, t = _global_mac(form.capsule), tip.tip.frame_mac()
+    assert tip.shown and tip.shown[-1] != "hidden"
+    cap, t = _global_mac(p.meeting.body), tip.tip.frame_mac()
     assert not _overlap(cap, t), (cap, t)
     gap = {"left": t[0] - (cap[0] + cap[2]), "right": cap[0] - (t[0] + t[2]), "bottom": t[1] - (cap[1] + cap[3])}[edge]
     assert gap == pytest.approx(TIP_GAP, abs=1)  # the same gap on every edge
-    tip.tip.panel.deleteLater()
-
-
-def test_the_writing_tip_comes_when_recording_turns_to_writing_while_open(meeting_pill):
-    p = meeting_pill
-    tip = LaidTip()
-    p.tip = tip
-    p.mouse_entered()
-    settle(p)
-    p._stop_watch()
-    p._set_meeting(meeting("processing", progress=0.4))
-    pump(0.6)
-    assert tip.shown[-1] == ("Writing the transcript", "")
-    p._close_meeting()
-    assert tip.shown[-1] == "hidden"
     tip.tip.panel.deleteLater()
 
 
@@ -1772,11 +1775,6 @@ def test_the_meeting_capsule_drags_and_docks_like_the_squiggle(meeting_pill):
         assert p.content is p._kits[edge == "bottom"]["meeting"] and p.meeting.edge == edge
         _x, _y, w, h = frame(p)
         assert (w, h) == ((MEET_H, MEET_ACROSS) if edge == "bottom" else (MEET_ACROSS, MEET_H))
-    p.mouse_entered()
-    move(p, 15, 500)  # the open form dragged too
-    p.drag_began()
-    p.drag_ended_mac(15, 500)
-    assert p.form == "meeting" and p._edge == "left"
 
 
 def test_the_auto_hide_rule():
@@ -1784,7 +1782,7 @@ def test_the_auto_hide_rule():
 
     assert auto_hides("rest", True, True, False) and auto_hides("menu", True, True, False)
     assert not auto_hides("rest", True, False, True) and not auto_hides("rest", False, True, True)
-    for form in ("meeting", "meeting_open"):
+    for form in ("meeting",):
         assert not auto_hides(form, True, True, False) and auto_hides(form, False, False, True)
     assert not auto_hides("dictate", True, True, True) and not auto_hides("card", True, True, True)
 

@@ -427,7 +427,7 @@ class LyssnaApp:
         mp = self.mini_player
         if mp is None or not mp.visible() or mp.dragging():
             return
-        if mp.form in ("rest", "menu", "meeting", "meeting_open"):
+        if mp.form in ("rest", "menu", "meeting"):
             mp.show_idle(linger=False)
         else:
             mp.place()

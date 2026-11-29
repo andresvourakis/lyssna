@@ -71,35 +71,30 @@ TIP_DELAY = 0.4             # hover this long before the tooltip pill shows
 DICTATING = ("recording", "locked", "working")
 
 # Meeting: while a meeting records or its transcript is written, the resting squiggle's place
-# holds a capsule as thick as the dictation capsule and CAPSULE_INSET in from the edge, in a
-# window flush with the edge (so a cursor pressed against the edge is on it, as on the
-# squiggle). At its leading end (the top upright, the left lying flat) the mark, concentric with
-# the round end: the red dot while it records, the progress ring while the transcript is
-# written; then the wave meter, with the dictation capsule's margin at the other end.
+# holds a capsule built as the hands-free dictation capsule is: CAP_W thick, CAPSULE_INSET in from
+# the edge (in a window flush with it, so a cursor pressed against the edge is on it, as on the
+# squiggle), upright on a side edge and lying flat on the bottom. Along it, from the leading end
+# (the top upright, the left lying flat): the mark concentric with that round end (the red dot
+# while it records, the progress ring while the transcript is written), the wave meter, then the
+# stop disc where the hands-free capsule has its finish disc, with that disc's size and inset.
+# Writing the transcript, the stop disc fades and the far end draws in to MEET_WRITE_H (the way
+# the hands-free capsule shrinks when the speech is being written), the leading end staying put.
 MEETING_BUSY = ("recording", "processing")
-MEETING_FORMS = ("meeting", "meeting_open")
-MEET_DOT = 8.0                    # the red dot, here, in the open form and on the reading card
+MEETING_FORMS = ("meeting",)
+MEET_DOT = 8.0                    # the red dot, here and on the reading card
 MEET_MARK = 12.0                  # the mark's box: the ring's outer diameter, centred where the dot is
 MEET_RING_STROKE = STROKE         # the ring's line, as heavy as the wave's
-MEET_WAVE_AT = CAP_W / 2 + MEET_DOT / 2 + 7.0                 # 28: the wave starts this far from the leading end
-MEET_H = MEET_WAVE_AT + WAVE_H + (COMPACT_H - WAVE_H) / 2      # 76: the wave and the dictation capsule's margin
+MEET_WAVE_AT = CAP_W / 2 + MEET_DOT / 2 + 7.0                  # 28: the wave starts this far from the leading end
+MEET_STOP_GAP = (FREE_H - WAVE_H) / 2 - FINISH_BOTTOM - FINISH_D  # 12: the wave to the stop disc, as in hands-free
+MEET_H = MEET_WAVE_AT + WAVE_H + MEET_STOP_GAP + FINISH_D + FINISH_BOTTOM  # 105: recording
+MEET_WRITE_H = MEET_WAVE_AT + WAVE_H + (COMPACT_H - WAVE_H) / 2  # 76: writing, the dictation capsule's end margin
 MEET_ACROSS = CAPSULE_INSET + CAP_W                            # 44: the window, flush with the edge
+MEET_STOP_ICON = 10.0             # the stop square, as a symbol size
 PULSE_SECS = 1.6                  # one breath of the red dot
 PULSE_LOW = 0.45                  # its lowest opacity
-# Hovered, it opens (the way the sliver opens into the pill) into a capsule just as thick: the
-# mark, the running time and the stop button, the dark disc that finishes a hands-free dictation,
-# concentric with the other round end. Upright on a side edge ("upright") the time needs a wider
-# capsule; "sideways" the capsule lies flat out of the side edge as it does on the bottom.
-MEET_OPEN_STYLES = ("sideways", "upright")
-MEET_TEXT_SIZE = 13.0             # the time, in the digits font (the toast's text size)
-MEET_TEXT_GAP = 7.0               # the red dot to the time
-MEET_STOP_GAP = 8.0               # the time to the stop disc
-MEET_END_PAD = 14.0               # the time to the round end, with no stop disc (writing the transcript)
-MEET_SIDE_PAD = 10.0              # upright: the time in from each side
-MEET_STOP_ICON = 10.0             # the stop square, as a symbol size
 # Words.
 MEETING_STOP_TIP = "Stop the meeting"
-MEETING_WRITING_TIP = "Writing the transcript"
+MEETING_WRITING_TIP = "Writing the transcript, {percent}"
 MEETING_MENU_TIP = "Record a meeting"
 MEETING_READY = "Transcript ready"
 MEETING_OPEN = "Open"
@@ -122,13 +117,6 @@ def clock(seconds: float) -> str:
 
 def percent(fraction: float) -> str:
     return f"{int(max(0.0, min(1.0, fraction)) * 100)}%"
-
-
-def steady(text: str, least: str = "00:00") -> str:
-    """The text a counting label is sized for: its digits as zeros, and never shorter than
-    `least`, so the capsule does not twitch as the seconds count (only once, at the hour)."""
-    zeros = "".join("0" if ch.isdigit() else ch for ch in text)
-    return zeros if len(zeros) >= len(least) else least
 
 
 def pick_form(reading: str, dictation: str, docked: bool, idle_pill: bool, meeting: str = "idle") -> str:
@@ -159,42 +147,6 @@ def auto_hides(form: str, auto_hide: bool, idle_pill: bool, hide_indicator: bool
     if form in MEETING_FORMS:
         return hide_indicator
     return form in ("rest", "menu") and auto_hide and idle_pill
-
-
-def meeting_open_parts(text_w: float, stop: bool, upright: bool) -> dict:
-    """The open meeting form's size and parts, Mac-style (y up) in its own box: "size" (w, h),
-    "mark", "text" and "stop" (x, y, w, h; stop None without the stop disc). Lying flat (also
-    sideways on a side edge) it is CAP_W thick, left to right: the mark concentric with the left
-    end, the time, the stop disc concentric with the right end. Upright it is as wide as the time
-    needs (CAP_W at least), top to bottom: the mark, the time, the stop disc."""
-    T = CAP_W
-    if not upright:
-        text_x = T / 2 + MEET_DOT / 2 + MEET_TEXT_GAP
-        if stop:
-            stop_x = text_x + text_w + MEET_STOP_GAP
-            length = stop_x + FINISH_D + (T - FINISH_D) / 2
-            stop_rect = (stop_x, (T - FINISH_D) / 2, FINISH_D, FINISH_D)
-        else:
-            length = text_x + text_w + MEET_END_PAD
-            stop_rect = None
-        return {"size": (length, T), "mark": (T / 2 - MEET_MARK / 2, T / 2 - MEET_MARK / 2, MEET_MARK, MEET_MARK),
-                "text": (text_x, 0.0, text_w, T), "stop": stop_rect}
-    W = max(T, text_w + 2 * MEET_SIDE_PAD)
-    line = 16.0
-    below = (W - FINISH_D) / 2 if stop else MEET_END_PAD
-    stop_h = FINISH_D + MEET_STOP_GAP if stop else 0.0
-    length = T / 2 + MEET_DOT / 2 + MEET_TEXT_GAP + line + stop_h + below
-    mark_y = length - T / 2 - MEET_MARK / 2
-    text_y = length - T / 2 - MEET_DOT / 2 - MEET_TEXT_GAP - line
-    stop_rect = ((W - FINISH_D) / 2, below, FINISH_D, FINISH_D) if stop else None
-    return {"size": (W, length), "mark": ((W - MEET_MARK) / 2, mark_y, MEET_MARK, MEET_MARK),
-            "text": ((W - text_w) / 2, text_y, text_w, line), "stop": stop_rect}
-
-
-def meeting_start_scale(open_along: float, open_across: float) -> float:
-    """The scale the open meeting form grows from: as small as the closed capsule along the edge
-    or across it, whichever is tighter (the way the pill grows from the sliver's length)."""
-    return min(1.0, MEET_H / max(1.0, open_along), CAP_W / max(1.0, open_across))
 
 
 def dictation_spot(layout: dict, own: dict) -> tuple[str, float]:

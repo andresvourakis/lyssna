@@ -60,6 +60,14 @@ def text_width(text: str, font: QFont) -> float:
     return theme.text_width(text, font)
 
 
+def _run_width(text: str, font: QFont) -> float:
+    """A run's width: theme's measure for its text styles, Qt's for the digits font."""
+    try:
+        return text_width(text, font)
+    except ValueError:
+        return QFontMetricsF(font).horizontalAdvance(text)
+
+
 class _Text(QWidget):
     """One line of text in runs of (text, font), in content(), vertically centred. With `elide`
     the line is cut at the end with an ellipsis when it does not fit. `inset` keeps the text
@@ -264,23 +272,26 @@ class Tip(FloatingPanel):
         self.text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
     @staticmethod
-    def measure(text: str, key: str) -> tuple[list[tuple[str, QFont]], float]:
-        """The tip's runs (the label in medium, the key in bold) and its width."""
-        runs = [(text, theme.ui_font(TEXT_SIZE, "medium"))]
+    def measure(text: str, key: str, lead: str = "") -> tuple[list[tuple[str, QFont]], float]:
+        """The tip's runs (a lead such as a running time in the digits font, the label in medium,
+        the key in bold) and its width."""
+        runs = [(f"{lead}  ", theme.digits_font(TEXT_SIZE, "medium"))] if lead else []
+        runs.append((text, theme.ui_font(TEXT_SIZE, "medium")))
         if key:
             runs.append((f"  {key}", theme.ui_font(TEXT_SIZE, "bold")))
-        text_w = math.ceil(sum(text_width(t, f) for t, f in runs))
+        text_w = math.ceil(sum(_run_width(t, f) for t, f in runs))
         return runs, TIP_PAD + text_w + TIP_PAD
 
-    def show_beside(self, anchor: tuple[float, float, float, float], edge: str, text: str, key: str) -> None:
+    def show_beside(self, anchor: tuple[float, float, float, float], edge: str, text: str, key: str,
+                    lead: str = "") -> None:
         """Beside `anchor` (x, y, w, h, Mac-style: y up from the primary screen's bottom), on the
         inner side of `edge` ("left", "right" or "bottom")."""
-        self.lay_out(anchor, edge, text, key)
+        self.lay_out(anchor, edge, text, key, lead)
         self.order_front()
 
-    def lay_out(self, anchor: tuple[float, float, float, float], edge: str, text: str, key: str) -> None:
+    def lay_out(self, anchor: tuple[float, float, float, float], edge: str, text: str, key: str, lead: str = "") -> None:
         """show_beside without showing: size the tip for this text and place it."""
-        runs, width = self.measure(text, key)
+        runs, width = self.measure(text, key, lead)
         self.text.set_runs(runs)
         self.text.setGeometry(round(TIP_PAD), 0, round(width - 2 * TIP_PAD) + 2, round(TIP_H))
         x, y = tip_origin(anchor, edge, width)
