@@ -133,14 +133,14 @@ def test_the_meeting_capsule_and_its_open_form_are_siblings_of_the_dictation_cap
 
     assert MEET_ACROSS == CAPSULE_INSET + CAP_W  # flush with the edge, the capsule as far in as the dictation one
     assert MEET_H - MEET_WAVE_AT - WAVE_H == (COMPACT_H - WAVE_H) / 2  # the wave's end margin is the dictation one
-    assert MEET_WAVE_AT == CAP_W / 2 + MEET_MARK / 2 + 6
+    assert MEET_WAVE_AT == 28.0 and MEET_MARK == 12.0  # the ring, larger than the 8 pt dot, centred where it is
 
     flat = meeting_open_parts(36.0, True, upright=False)
     (w, h), (mx, my, mw, mh), (tx, ty, tw, th), (sx, sy, sd, _) = flat["size"], flat["mark"], flat["text"], flat["stop"]
     assert h == CAP_W and w == 101.0
     assert (mx + mw / 2, my + mh / 2) == (CAP_W / 2, CAP_W / 2)  # the mark concentric with the left end
     assert (sx + sd / 2, sy + sd / 2) == (w - CAP_W / 2, CAP_W / 2) and sd == FINISH_D  # the stop with the right end
-    assert tx == mx + mw + MEET_TEXT_GAP and sx == tx + tw + MEET_STOP_GAP and (ty, th) == (0.0, CAP_W)
+    assert tx == CAP_W / 2 + 4 + MEET_TEXT_GAP == 28 and sx == tx + tw + MEET_STOP_GAP and (ty, th) == (0.0, CAP_W)
     hours = meeting_open_parts(48.0, True, upright=False)
     assert hours["size"][0] == w + 12  # longer by the digits only
     writing = meeting_open_parts(30.0, False, upright=False)

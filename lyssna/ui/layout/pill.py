@@ -8,7 +8,7 @@ interface flips y at its boundary and reuses these functions unchanged."""
 
 from __future__ import annotations
 
-from .wave import BAR_H, CAPSULE_INSET, WAVE_H
+from .wave import BAR_H, CAPSULE_INSET, STROKE, WAVE_H
 
 MARGIN = 16.0
 PAD = 18.0
@@ -78,10 +78,10 @@ DICTATING = ("recording", "locked", "working")
 # written; then the wave meter, with the dictation capsule's margin at the other end.
 MEETING_BUSY = ("recording", "processing")
 MEETING_FORMS = ("meeting", "meeting_open")
-MEET_MARK = 10.0                  # the mark's box: the ring's diameter
-MEET_DOT = 8.0                    # the red dot, here, in the open form and on the other forms
-MEET_RING_STROKE = 2.0
-MEET_WAVE_AT = CAP_W / 2 + MEET_MARK / 2 + 6.0                # 28: the wave starts this far from the leading end
+MEET_DOT = 8.0                    # the red dot, here, in the open form and on the reading card
+MEET_MARK = 12.0                  # the mark's box: the ring's outer diameter, centred where the dot is
+MEET_RING_STROKE = STROKE         # the ring's line, as heavy as the wave's
+MEET_WAVE_AT = CAP_W / 2 + MEET_DOT / 2 + 7.0                 # 28: the wave starts this far from the leading end
 MEET_H = MEET_WAVE_AT + WAVE_H + (COMPACT_H - WAVE_H) / 2      # 76: the wave and the dictation capsule's margin
 MEET_ACROSS = CAPSULE_INSET + CAP_W                            # 44: the window, flush with the edge
 PULSE_SECS = 1.6                  # one breath of the red dot
@@ -92,14 +92,14 @@ PULSE_LOW = 0.45                  # its lowest opacity
 # capsule; "sideways" the capsule lies flat out of the side edge as it does on the bottom.
 MEET_OPEN_STYLES = ("sideways", "upright")
 MEET_TEXT_SIZE = 13.0             # the time, in the digits font (the toast's text size)
-MEET_TEXT_GAP = 6.0               # the mark to the time
+MEET_TEXT_GAP = 7.0               # the red dot to the time
 MEET_STOP_GAP = 8.0               # the time to the stop disc
 MEET_END_PAD = 14.0               # the time to the round end, with no stop disc (writing the transcript)
 MEET_SIDE_PAD = 10.0              # upright: the time in from each side
 MEET_STOP_ICON = 10.0             # the stop square, as a symbol size
-MEET_BADGE_GAP = 6.0              # the red dot on the dictation and reading forms, out from their leading end
 # Words.
 MEETING_STOP_TIP = "Stop the meeting"
+MEETING_WRITING_TIP = "Writing the transcript"
 MEETING_MENU_TIP = "Record a meeting"
 MEETING_READY = "Transcript ready"
 MEETING_OPEN = "Open"
@@ -147,9 +147,10 @@ def pick_form(reading: str, dictation: str, docked: bool, idle_pill: bool, meeti
 
 
 def meeting_badge(form: str, meeting: str) -> bool:
-    """Does `form` carry the small red dot? While a meeting records and a dictation or a reading
-    form is showing instead of the meeting's own, so the recording is always in sight."""
-    return meeting == "recording" and form in ("card", "sliver", "pill", "dictate")
+    """Does `form` carry the small red dot? Only the reading card, inside its surface, while a
+    meeting records; the dictation capsule and the docked reading forms stay as they are (the
+    menu bar's "● 12:34" says a meeting records meanwhile)."""
+    return meeting == "recording" and form == "card"
 
 
 def auto_hides(form: str, auto_hide: bool, idle_pill: bool, hide_indicator: bool) -> bool:
@@ -168,7 +169,7 @@ def meeting_open_parts(text_w: float, stop: bool, upright: bool) -> dict:
     needs (CAP_W at least), top to bottom: the mark, the time, the stop disc."""
     T = CAP_W
     if not upright:
-        text_x = T / 2 + MEET_MARK / 2 + MEET_TEXT_GAP
+        text_x = T / 2 + MEET_DOT / 2 + MEET_TEXT_GAP
         if stop:
             stop_x = text_x + text_w + MEET_STOP_GAP
             length = stop_x + FINISH_D + (T - FINISH_D) / 2
@@ -182,9 +183,9 @@ def meeting_open_parts(text_w: float, stop: bool, upright: bool) -> dict:
     line = 16.0
     below = (W - FINISH_D) / 2 if stop else MEET_END_PAD
     stop_h = FINISH_D + MEET_STOP_GAP if stop else 0.0
-    length = T / 2 + MEET_MARK / 2 + MEET_TEXT_GAP + line + stop_h + below
+    length = T / 2 + MEET_DOT / 2 + MEET_TEXT_GAP + line + stop_h + below
     mark_y = length - T / 2 - MEET_MARK / 2
-    text_y = mark_y - MEET_TEXT_GAP - line
+    text_y = length - T / 2 - MEET_DOT / 2 - MEET_TEXT_GAP - line
     stop_rect = ((W - FINISH_D) / 2, below, FINISH_D, FINISH_D) if stop else None
     return {"size": (W, length), "mark": ((W - MEET_MARK) / 2, mark_y, MEET_MARK, MEET_MARK),
             "text": ((W - text_w) / 2, text_y, text_w, line), "stop": stop_rect}

@@ -32,11 +32,11 @@ form sits on the edge pick_form and dictation_spot name: the docked player's, el
 form's own saved spot, else the bottom centre.
 
 A meeting comes after both (pick_form): while a dictation or a reading form shows during a
-recording, that form carries a small red dot at its leading end (above it upright, left of it
-lying flat, top left on the card: where the meeting capsule's own dot is), and when it goes the
-meeting form comes back. The meeting forms live where the squiggle does, drag and dock as it
-does and save the same spot; they never auto-hide unless `meeting_auto_hide` ([meeting]
-hide_indicator) says they tuck away exactly as the squiggle does.
+recording, the reading card carries a small red dot inside it, top left (the other forms stay
+as they are; the menu bar says a meeting records), and when they go the meeting form comes
+back. The meeting forms live where the squiggle does, drag and dock as it does and save the
+same spot; they never auto-hide unless `meeting_auto_hide` ([meeting] hide_indicator) says they
+tuck away exactly as the squiggle does.
 
 Coordinates: the rules in layout/pill.py work in Mac-style rectangles (y up from the bottom of the
 primary screen). So does this file, almost line for line with the Mac's: frames go through
@@ -98,7 +98,6 @@ from .layout.pill import (
     LINGER_SECS,
     MARGIN,
     MEET_ACROSS,
-    MEET_BADGE_GAP,
     MEET_DOT,
     MEET_H,
     MEET_MARK,
@@ -110,6 +109,7 @@ from .layout.pill import (
     MEETING_FORMS,
     MEETING_MENU_TIP,
     MEETING_STOP_TIP,
+    MEETING_WRITING_TIP,
     MENU_DISC,
     MENU_MIC_H,
     MENU_MIC_W,
@@ -1043,8 +1043,6 @@ class MiniPlayer(FloatingPanel):
         for btn, along in ((kit["cancel_btn"], cancel_at), (kit["finish_btn"], finish_at)):
             _place(btn, lay(along, BUTTON_HIT, 0, T, length, flat, flip=True), inner_h)
             btn.set_alpha(alpha)
-        if self.meeting_state == "recording":
-            self.panel.update()  # the red dot follows the capsule's end as it grows
 
     def _settle_dictate(self, kit: dict) -> None:
         """The growth ended: the shadow takes the capsule's new size."""
@@ -1415,10 +1413,19 @@ class MiniPlayer(FloatingPanel):
         self.order_front()
         self._set_scale(1.0, animate=True)
         self._watch_hover()
+        self._writing_tip()
+
+    def _writing_tip(self) -> None:
+        """Writing the transcript, the open form says so in the tip the stop disc has while it
+        records (no shortcut, nothing to click)."""
+        if self.form == "meeting_open" and self.meeting_state == "processing":
+            form = self._meeting_open_kit()["meeting_open"]
+            self._hover_tip(True, form.capsule, MEETING_WRITING_TIP)
 
     def _close_meeting(self) -> None:
         if self.form != "meeting_open" or self._moving:
             return
+        self._hide_tip()
         self._set_scale(self._meeting_start(), animate=True, done=lambda: self.show_idle(linger=False))
 
     def _refresh_meeting_open(self) -> None:
@@ -2250,11 +2257,13 @@ class MiniPlayer(FloatingPanel):
             if self.form in MEETING_FORMS and not self._moving:
                 self.show_idle()
         elif self.form == "meeting_open":
+            self._hide_tip()
             self._refresh_meeting_open()  # recording became processing: the stop disc goes
-        self.panel.update()  # the red dot on the other forms comes or goes
+            self._writing_tip()
+        self.panel.update()  # the card's red dot comes or goes
 
     def paint_over(self, p: QPainter) -> None:
-        """The red dot on a dictation or reading form while a meeting records (meeting_badge)."""
+        """The red dot inside the reading card while a meeting records (meeting_badge)."""
         if not meeting_badge(self.form, self.meeting_state):
             return
         at = self._badge_centre()
@@ -2266,28 +2275,11 @@ class MiniPlayer(FloatingPanel):
         p.drawEllipse(QPointF(m + at[0], m + at[1]), MEET_DOT / 2, MEET_DOT / 2)
 
     def _badge_centre(self) -> tuple[float, float] | None:
-        """Where the red dot goes, in the form's own coordinates (y down): MEET_BADGE_GAP out from
-        the form's leading end (above it upright, left of it lying flat), on its axis, which is
-        where the meeting capsule's own dot is; inside the card, top left, level with its close
-        button. None while the open pill is still growing."""
-        r = MEET_DOT / 2
+        """Where the red dot goes, in the form's own coordinates (y down): inside the reading
+        card, top left, level with its close button. No other form carries it."""
         if self.form == "card":
-            return PAD + r, CLOSE_TOP + CLOSE / 2
-        if self.form == "sliver":
-            cx, cy = self.sliver._centre()
-            w, h = (CAPSULE_H, CAPSULE_W) if is_flat(self.dock) else (CAPSULE_W, CAPSULE_H)
-            rect = QRectF(cx - w / 2, cy - h / 2, w, h)
-        elif self.form == "pill":
-            if self.pill_host.scale < 0.999:
-                return None
-            rect = QRectF(self.pill.rect())
-        elif self.form == "dictate":
-            rect = QRectF(self.dictate_capsule.geometry())
-        else:
-            return None
-        if is_flat(self.form_edge()):
-            return rect.left() - MEET_BADGE_GAP - r, rect.center().y()
-        return rect.center().x(), rect.top() - MEET_BADGE_GAP - r
+            return PAD + MEET_DOT / 2, CLOSE_TOP + CLOSE / 2
+        return None
 
     def toast_anchor(self) -> tuple[coords.Rect, str] | None:
         """What a toast sits beside (layout/toast.py toast_origin): the pill's frame (x, y, w, h,
@@ -2315,8 +2307,23 @@ class MiniPlayer(FloatingPanel):
             return
         g = view.mapToGlobal(QPoint(0, 0))
         anchor = coords.mac_rect_from_qt((g.x(), g.y(), view.width(), view.height()))
+        if self.form == "meeting_open":
+            anchor = self._beside_open_meeting(anchor)
         self.tip.show_beside(anchor, self._edge, text, key() if callable(key) else (key or ""))
         self._tip_up = True
+
+    def _beside_open_meeting(self, anchor: coords.Rect) -> coords.Rect:
+        """A tip on the open meeting form goes beside the whole capsule, never over it: the stop
+        disc sits at the capsule's far end, so on the right edge a tip beside the disc alone
+        would cover the dot and the time. Across the edge the anchor is the capsule's; along
+        it, the view's (above the disc on the bottom)."""
+        cap = self._meeting_open_kit()["meeting_open"].capsule
+        g = cap.mapToGlobal(QPoint(0, 0))
+        cx, cy, cw, ch = coords.mac_rect_from_qt((g.x(), g.y(), cap.width(), cap.height()))
+        ax, ay, aw, ah = anchor
+        if is_flat(self._edge):
+            return ax, cy, aw, ch
+        return cx, ay, cw, ah
 
     def _hide_tip(self) -> None:
         self._tip_token = None
@@ -2429,7 +2436,7 @@ def _meeting_hovered(edge: str, style: str = "sideways", state: str = "recording
 
 
 def _with_badge(setup: Callable[[MiniPlayer], None]):
-    """A form with the meeting's red dot: a meeting records meanwhile."""
+    """A reading form while a meeting records meanwhile (the card shows the red dot)."""
     def both(mp: MiniPlayer) -> None:
         mp.meeting_state = "recording"
         mp._meeting = _meeting_status()
@@ -2489,11 +2496,6 @@ PREVIEWS = {
     "player.meeting-open-upright-left": lambda: _preview(_meeting_hovered("left", "upright")),
     "player.meeting-open-upright-left-hours": lambda: _preview(_meeting_hovered("left", "upright", seconds=4354.0)),
     "player.meeting-open-processing": lambda: _preview(_meeting_hovered("right", state="processing")),
-    "player.dictate-meeting": lambda: _preview(_with_badge(_dictating("right", "recording"))),
-    "player.dictate-hands-free-meeting-flat": lambda: _preview(_with_badge(_dictating("bottom", "locked"))),
-    "player.sliver-meeting": lambda: _preview(_with_badge(_docked("right"))),
-    "player.sliver-meeting-flat": lambda: _preview(_with_badge(_docked("bottom", frac=0.65))),
-    "player.pill-meeting": lambda: _preview(_with_badge(_hovered("right"))),
     "player.card-meeting": lambda: _preview(_with_badge(lambda mp: mp._update(_reading()))),
     "player.idle-menu-upright": lambda: _preview(_idle(True, "right")),
 }

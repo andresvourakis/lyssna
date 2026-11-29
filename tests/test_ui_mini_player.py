@@ -1519,63 +1519,49 @@ def test_with_the_squiggle_off_the_meeting_still_shows(clocked):
     assert p.shown == []
 
 
-def test_dictation_and_reading_win_and_carry_the_red_dot(meeting_pill):
+def test_dictation_and_reading_win_and_only_the_card_carries_the_red_dot(meeting_pill):
     p = meeting_pill
     p._set_dictation("recording")
-    assert p.form == "dictate" and p._badge_centre() is not None
+    assert p.form == "dictate" and p._badge_centre() is None  # nothing beside the capsule
     assert not p.meeting.running  # its wave stops while it is not shown
     p._set_dictation("idle")
     assert p.form == "meeting" and p.meeting.running
     p._update(playing())
-    assert p.form == "card"
+    assert p.form == "card" and p._badge_centre() is not None
     p._update(Status())
     assert p.form == "meeting"
     p.layout = {"dock": "left", "x": 0.0, "y": 0.5}
     p._update(playing(session=2))
-    assert p.form == "sliver"
+    assert p.form == "sliver" and p._badge_centre() is None
+    p.mouse_entered()
+    assert p.form == "pill" and p._badge_centre() is None
+    p._cancel_anim()
     p._set_meeting(meeting("processing"))
-    assert p.form == "sliver"  # no form change while the reading shows; the red dot goes
     p._update(Status())
     assert p.form == "meeting" and p._edge == "left"  # the docked player's edge, as for the squiggle
 
 
-def test_the_red_dot_sits_at_the_leading_end_of_each_form(meeting_pill):
-    from lyssna.ui.layout.pill import CLOSE, CLOSE_TOP, MEET_BADGE_GAP, MEET_DOT, PAD
+def test_the_red_dot_sits_inside_the_card_top_left(meeting_pill):
+    from lyssna.ui.layout.pill import CLOSE, CLOSE_TOP, MEET_DOT, PAD
 
     p = meeting_pill
-    r = MEET_DOT / 2
-    p._update(playing())  # the card: top left, level with the close button
-    assert p.form == "card" and p._badge_centre() == (PAD + r, CLOSE_TOP + CLOSE / 2)
-    p._update(Status())
-    p.dictation_layout = {"dock": "right", "y": -1.0}
-    p._set_dictation("recording")  # upright: above the capsule's top, on its axis
-    cap = p.dictate_capsule.geometry()
-    assert p._badge_centre() == (cap.x() + cap.width() / 2, cap.y() - MEET_BADGE_GAP - r)
-    p._set_dictation("idle")
-    p.dictation_layout = {"dock": "bottom", "y": -1.0}
-    p._set_dictation("recording")  # flat: left of the capsule's left end
-    cap = p.dictate_capsule.geometry()
-    assert p._badge_centre() == (cap.x() - MEET_BADGE_GAP - r, cap.y() + cap.height() / 2)
-    p._set_dictation("idle")
-    # It fits in the shadow margin, so it is drawn inside the window.
-    assert MEET_BADGE_GAP + MEET_DOT <= p.margin
+    p._update(playing())  # the card: top left, level with the close button, inside the surface
+    assert p.form == "card" and p._badge_centre() == (PAD + MEET_DOT / 2, CLOSE_TOP + CLOSE / 2)
 
 
 def test_the_red_dot_rule():
     from lyssna.ui.layout.pill import meeting_badge
 
-    for form in ("card", "sliver", "pill", "dictate"):
-        assert meeting_badge(form, "recording") and not meeting_badge(form, "processing")
-        assert not meeting_badge(form, "idle")
-    for form in ("rest", "menu", "meeting", "meeting_open"):
+    assert meeting_badge("card", "recording") and not meeting_badge("card", "processing")
+    assert not meeting_badge("card", "idle")
+    for form in ("sliver", "pill", "dictate", "rest", "menu", "meeting", "meeting_open"):
         assert not meeting_badge(form, "recording")
 
 
-def test_the_red_dot_is_painted_only_while_recording(meeting_pill):
+def test_the_red_dot_is_painted_only_on_the_card_while_recording(meeting_pill):
     from PySide6.QtGui import QImage, QPainter
 
     p = meeting_pill
-    p._set_dictation("recording")
     calls = []
 
     class Spy(QPainter):
@@ -1583,8 +1569,13 @@ def test_the_red_dot_is_painted_only_while_recording(meeting_pill):
             calls.append(args)
             super().drawEllipse(*args)
 
-    img = QImage(400, 400, QImage.Format.Format_ARGB32_Premultiplied)
+    img = QImage(600, 400, QImage.Format.Format_ARGB32_Premultiplied)
     painter = Spy(img)
+    p._set_dictation("recording")
+    p.paint_over(painter)
+    assert calls == []
+    p._set_dictation("idle")
+    p._update(playing())
     p.paint_over(painter)
     assert len(calls) == 1
     p._set_meeting(meeting("processing"))
@@ -1669,7 +1660,8 @@ def test_the_stop_disc_stops_the_meeting_with_its_tip(meeting_pill):
     assert stop.diameter == FINISH_D and stop.icon == "stop.fill"
     stop.set_hover(True, animate=False)
     pump(0.6)
-    assert shown == [((FINISH_D, FINISH_D), "right", "Stop the meeting", "Ctrl+Alt+M")]
+    cap = p._meeting_open_kit()["meeting_open"].capsule
+    assert shown == [((cap.width(), FINISH_D), "right", "Stop the meeting", "Ctrl+Alt+M")]
     stop.perform_click()
     assert ("meeting_stop",) in p.fired and shown[-1] == "hidden"
 
@@ -1684,6 +1676,80 @@ def test_writing_the_transcript_shows_the_percent_without_the_stop(meeting_pill)
     assert p.form == "meeting_open" and form.time.text() == "40%" and not form.stop.isVisibleTo(form)
     assert form.mark.mode == "processing"
     assert frame(p)[2] < recording[2]
+
+
+class LaidTip:
+    """A real tip that is laid out where it would show, never put on screen."""
+
+    def __init__(self):
+        from lyssna.ui.toast import Tip
+
+        self.tip = Tip()
+        self.shown = []
+
+    def show_beside(self, anchor, edge, text, key):
+        self.tip.lay_out(anchor, edge, text, key)
+        self.shown.append((text, key))
+
+    def hide(self):
+        self.shown.append("hidden")
+
+
+def _overlap(a, b) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def _global_mac(widget):
+    from PySide6.QtCore import QPoint
+
+    from lyssna.ui import coords
+
+    g = widget.mapToGlobal(QPoint(0, 0))
+    return coords.mac_rect_from_qt((g.x(), g.y(), widget.width(), widget.height()))
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+@pytest.mark.parametrize(("state", "seconds"), [("recording", 754.0), ("recording", 4354.0), ("processing", 754.0)])
+def test_the_tips_sit_beside_the_open_capsule_never_over_it(meeting_pill, edge, state, seconds):
+    from lyssna.ui.layout.toast import TIP_GAP
+
+    p = meeting_pill
+    tip = LaidTip()
+    p.tip = tip
+    p.dictation_layout = {"dock": edge, "y": -1.0}
+    p._set_meeting(meeting(state, seconds=seconds))
+    p.show_idle()
+    p.mouse_entered()
+    settle(p)
+    p._stop_watch()  # the hover poll would read the real cursor, which is not on it
+    form = p._meeting_open_kit()["meeting_open"]
+    if state == "recording":
+        form.stop.set_hover(True, animate=False)
+    pump(0.6)
+    text = "Stop the meeting" if state == "recording" else "Writing the transcript"
+    assert tip.shown == [(text, "Ctrl+Alt+M" if state == "recording" else "")]
+    cap, t = _global_mac(form.capsule), tip.tip.frame_mac()
+    assert not _overlap(cap, t), (cap, t)
+    gap = {"left": t[0] - (cap[0] + cap[2]), "right": cap[0] - (t[0] + t[2]), "bottom": t[1] - (cap[1] + cap[3])}[edge]
+    assert gap == pytest.approx(TIP_GAP, abs=1)  # the same gap on every edge
+    tip.tip.panel.deleteLater()
+
+
+def test_the_writing_tip_comes_when_recording_turns_to_writing_while_open(meeting_pill):
+    p = meeting_pill
+    tip = LaidTip()
+    p.tip = tip
+    p.mouse_entered()
+    settle(p)
+    p._stop_watch()
+    p._set_meeting(meeting("processing", progress=0.4))
+    pump(0.6)
+    assert tip.shown[-1] == ("Writing the transcript", "")
+    p._close_meeting()
+    assert tip.shown[-1] == "hidden"
+    tip.tip.panel.deleteLater()
 
 
 def test_the_menu_starts_a_meeting(pill):
