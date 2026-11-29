@@ -399,12 +399,14 @@ def _owner_event(owner, kind: str) -> None:
 
 
 def pop_up_menu(rows, x: float, y: float, picked) -> bool:
-    """Open a native menu of `rows` ((title, checked) or (title, checked, enabled) each, None for
-    a separator) with its top-left corner at the global Qt point (x, y), as the legacy player
-    opened its speed and voice menus and the legacy History window its More menu: an NSMenu,
-    so it has the system's own size, rows and look. It returns once the menu has closed, then
-    calls `picked(index)` if a row was chosen. Returns True when the menu was shown, False when
-    there is no native menu to show (off Cocoa: the caller draws its own); never raises."""
+    """Open a native menu of `rows` ((title, checked), (title, checked, enabled) or (title,
+    checked, enabled, SF Symbol name) each, None for a separator) with its top-left corner at
+    the global Qt point (x, y), as the legacy player opened its speed and voice menus and the
+    legacy History window its More menu: an NSMenu, so it has the system's own size, rows and
+    look. It returns once the menu has closed, then calls `picked(index)` if a row was chosen.
+    The symbols show as each row's image, at the menu's own size, only when every row has one
+    this macOS knows: never a partly iconed menu. Returns True when the menu was shown, False
+    when there is no native menu to show (off Cocoa: the caller draws its own); never raises."""
     from PySide6.QtGui import QGuiApplication
 
     if QGuiApplication.platformName() != "cocoa":
@@ -417,6 +419,7 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
         target = _menu_target()
         menu = NSMenu.alloc().initWithTitle_("")
         menu.setAutoenablesItems_(False)
+        images = _menu_images(rows)
         for index, row in enumerate(rows):
             if row is None:
                 menu.addItem_(NSMenuItem.separatorItem())
@@ -427,6 +430,8 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
             item.setTag_(index)
             item.setState_(1 if checked else 0)
             item.setEnabled_(bool(rest[0]) if rest else True)
+            if images:
+                item.setImage_(images[index])
             menu.addItem_(item)
         target.chosen = None
         menu.popUpMenuPositioningItem_atLocation_inView_(None, (float(x), float(height - y)), None)
@@ -440,6 +445,24 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
         except Exception:
             log.exception("the menu's choice failed")
     return True
+
+
+def _menu_images(rows) -> dict:
+    """Each row's SF Symbol as a template image, by row index; empty unless every row (but the
+    separators) names a symbol this macOS has."""
+    from AppKit import NSImage
+
+    images = {}
+    for index, row in enumerate(rows):
+        if row is None:
+            continue
+        name = row[3] if len(row) > 3 else None
+        image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(str(name), None) if name else None
+        if image is None:
+            return {}
+        image.setTemplate_(True)
+        images[index] = image
+    return images
 
 
 def confirm_sheet(widget, message: str, info: str, ok: str, then) -> bool:

@@ -140,7 +140,8 @@ def watch_mouse_enter(widget, callback) -> bool:
 
 def pop_up_menu(rows, x: float, y: float, picked) -> bool:
     """Nothing to show natively on Windows (NATIVE_MENUS is False): the interface draws its own
-    menu with Qt. Returns False."""
+    menu with Qt. `rows` are as on the Mac (a row's SF Symbol name, when it has one, means
+    nothing here). Returns False."""
     return False
 
 

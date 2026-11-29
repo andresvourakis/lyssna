@@ -983,6 +983,18 @@ def test_the_mac_watch_does_nothing_without_cocoa(qapp, monkeypatch):
     assert mac_window.confirm_sheet(QWidget(), "Delete?", "", "Delete", lambda: None) is False  # the caller asks its own way
 
 
+def test_the_mac_menu_has_symbols_on_every_row_or_none():
+    """A row's SF Symbol becomes its template image, but only when every row names one this macOS
+    has: never a partly iconed menu."""
+    pytest.importorskip("AppKit")
+    rows = [("Rename", False, True, "pencil"), None, ("Delete", False, True, "trash")]
+    images = mac_window._menu_images(rows)
+    assert sorted(images) == [0, 2] and all(i.isTemplate() for i in images.values())
+    assert mac_window._menu_images([("Rename", False, True, "pencil"), ("Odd", False, True, "no.such.symbol.here")]) == {}
+    assert mac_window._menu_images([("Rename", False, True, "pencil"), ("Plain", False, True)]) == {}
+    assert mac_window._menu_images([("1×", True)]) == {}  # the player's menu: as before
+
+
 def test_the_mac_watch_owner_is_a_real_nsobject_with_the_appkit_options():
     """On a Mac: the AppKit numbers written out match AppKit's, and the real owner passes the
     area's events on (no window needed)."""

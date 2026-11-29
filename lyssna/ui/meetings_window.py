@@ -12,14 +12,14 @@ the one chosen, the way Notion's and Granola's meeting notes show it.
 
 Left, the meetings grouped by day, newest first, each with its time and length (or what is
 happening to it: recording, being written, failed), and a search over titles, speakers and
-transcripts. As in Notes, a row's right-click menu renames, copies, exports or deletes it, a
-quiet delete icon shows on the row under the cursor, and with the list focused Delete (or
-Backspace) asks to delete the chosen meeting and Return renames it in place. Right, the
-chosen meeting: its title (click to rename in place), when it was and how long, the copy,
-copy-for-AI and export actions with Delete in the "…" menu, and the transcript. Each turn
-is a small line with the speaker's coloured dot, name and time, the text under it beside a
-thin rule in the speaker's colour. A name is a link: clicking it opens a field in its place
-that renames the speaker everywhere in the meeting (empty goes back to "Speaker 2").
+transcripts. As in Notes, a row is only a row (no buttons on it): its right-click menu
+renames, copies, exports or deletes it, and with the list focused Delete (or Backspace) asks
+to delete the chosen meeting and Return renames it in place. Right, the chosen meeting: its
+title (click to rename in place), when it was and how long, the copy, copy-for-AI and export
+actions with Delete in the "…" menu, and the transcript. Each turn is a small line with the
+speaker's coloured dot, name and time, the text under it beside a thin rule in the speaker's
+colour. A name is a link: clicking it opens a field in its place that renames the speaker
+everywhere in the meeting (empty goes back to "Speaker 2").
 
 The transcript is one rich-text document in a read-only text browser rather than a widget per
 turn: the text selects and copies like any text, across turns, and Qt lays out and paints only
@@ -158,10 +158,11 @@ def deletable(meeting: Meeting | None) -> bool:
 
 class MeetingRow(Item):
     """A meeting in the list: its title on one line (cut with an ellipsis), the time and length
-    under it, dim. The chosen one is tinted; the one under the cursor faintly, with a quiet
-    delete icon at its end (History's RowIcon) when it can be deleted. A right-click (and a
-    Control-click on the Mac, which Qt sends as one) opens the meeting's menu. While it is
-    renamed, a field lies over its title, in the same place and font."""
+    under it, dim. The chosen one is tinted; the one under the cursor faintly. A right-click
+    (and a Control-click on the Mac, which Qt sends as one) opens the meeting's menu. While it
+    is renamed, a field lies over its title, in the same place and font. Every way to delete
+    from the list goes through owner.delete_from_list(meeting_id), so another gesture (a swipe,
+    as in Notes) needs only to call it."""
 
     kind = "meeting"
 
@@ -177,11 +178,10 @@ class MeetingRow(Item):
         self.sub_font = theme.ui_font(L.ROW_SUB_SIZE)
         self.title = meeting.title
         self.sub = L.row_line(time_label(meeting.when()), meeting.status, length(meeting.seconds))
+        # After the time and length, quieter, the meeting's first words (as Notes shows a note's).
+        self.snippet = L.snippet([t["text"] for t in meeting.turns[:L.SNIPPET_TURNS]]) if meeting.status == DONE else ""
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(f"{self.title}, {self.sub}")
-        self.delete = RowIcon("xmark", L.ROW_ICON, L.DELETE_TIP, lambda: owner.delete_from_list(self.meeting_id), self)
-        self.delete.setCursor(Qt.CursorShape.ArrowCursor)
-        self.delete.hide()
+        self.setAccessibleName(", ".join(t for t in (self.title, self.sub, self.snippet) if t))
         self.edit_box = self.edit_field = None
         if self.editing:
             self.edit_box = SolidFieldBox(self)
@@ -197,10 +197,6 @@ class MeetingRow(Item):
         sh = math.ceil(QFontMetricsF(self.sub_font).height())
         h = 2 * L.ROW_PAD_Y + th + L.ROW_LINE_GAP + sh
         self.resize(round(width), round(h))
-        # The symbol's right edge ROW_PAD_X in from the row's, as the text's left edge is; the
-        # circle centred on the row's height.
-        x = width - L.ROW_PAD_X + (L.ROW_ICON_BTN - L.ROW_ICON) / 2 - L.ROW_ICON_BTN
-        self.delete.move(round(x), round((h - L.ROW_ICON_BTN) / 2))
         if self.edit_box is not None:
             self._place_field(width, th)
         return h
@@ -218,7 +214,8 @@ class MeetingRow(Item):
         self.edit_field.setGeometry(round(pad - 2), round(field_y), round(width - 2 * box_x - pad - 2), h)
 
     def texts(self) -> list[str]:
-        return [self.edit_field.text() if self.edit_field is not None else self.title, self.sub]
+        title = self.edit_field.text() if self.edit_field is not None else self.title
+        return [title, self.sub, *([self.snippet] if self.snippet else [])]
 
     def enterEvent(self, ev) -> None:
         self.set_hover(True)
@@ -229,10 +226,10 @@ class MeetingRow(Item):
         super().leaveEvent(ev)
 
     def set_hover(self, on: bool) -> None:
-        self.delete.setVisible(on and not self.editing and deletable(self.meeting))
         if self.hovered != on:
             self.hovered = on
             self.update()
+            self.owner._update_rules()
 
     def mousePressEvent(self, ev) -> None:
         if ev.button() == Qt.MouseButton.LeftButton:
@@ -258,8 +255,6 @@ class MeetingRow(Item):
             alpha = L.SELECTED_ALPHA if self.selected else L.HOVER_ALPHA
             p.fillPath(rounded(QRectF(self.rect()), L.ROW_RADIUS), theme.content(alpha))
         room = self.width() - 2 * L.ROW_PAD_X
-        if not self.delete.isHidden():
-            room = self.delete.x() - L.ROW_PAD_X  # the text stays where it is; only its end comes in
         tfm, sfm = QFontMetricsF(self.title_font), QFontMetricsF(self.sub_font)
         y = L.ROW_PAD_Y
         if not self.editing:
@@ -270,6 +265,28 @@ class MeetingRow(Item):
         sub = _elided(self.sub, self.sub_font, room)
         p.setPen(theme.content_dim())
         theme.draw_text_at(p, L.ROW_PAD_X, y + sfm.ascent(), sub, self.sub_font, room, sub != self.sub)
+        x = L.ROW_PAD_X + theme.text_width(sub, self.sub_font) + L.SNIPPET_GAP
+        rest = L.ROW_PAD_X + room - x
+        if self.snippet and sub == self.sub and rest >= L.SNIPPET_MIN:
+            snippet = _elided(self.snippet, self.sub_font, rest)
+            p.setPen(theme.content(L.SNIPPET_ALPHA))
+            theme.draw_text_at(p, x, y + sfm.ascent(), snippet, self.sub_font, rest, snippet != self.snippet)
+        p.end()
+
+
+class ListDoc(QWidget):
+    """The list's canvas, under the rows: it draws the hairlines between rows, in the gaps."""
+
+    def __init__(self):
+        super().__init__()
+        self.rules: list[QRectF] = []
+
+    def paintEvent(self, ev) -> None:
+        if not self.rules:
+            return
+        p = QPainter(self)
+        for rule in self.rules:
+            p.fillRect(rule, theme.hairline())
         p.end()
 
 
@@ -532,7 +549,7 @@ class StateView(QWidget):
         return self._top(block) + block - self.reserve
 
     def _top(self, block: float) -> float:
-        return max(L.TOP, round((self.height() - block) * 0.42))  # a little above the middle
+        return max(L.TOP, round((self.height() - block) / 2))  # in the middle of the pane's room
 
     def _lay(self) -> None:
         block, lines = self._block()
@@ -915,7 +932,7 @@ class MeetingsWindow(LyssnaWindow):
         self.list_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.list_scroll.setWidgetResizable(False)
         self.list_scroll.viewport().setAutoFillBackground(False)
-        self.doc = QWidget()
+        self.doc = ListDoc()
         self.list_scroll.setWidget(self.doc)
         self.doc.setAutoFillBackground(False)
         self.divider = Hairline(self)
@@ -1168,17 +1185,19 @@ class MeetingsWindow(LyssnaWindow):
         cx += px
         y = L.TOP
         th = self.title_view.line_height() + 4
-        # The "…" at the column's right end, on the title's line, as Notion puts a page's menu.
-        more_x = cx + cw - L.MORE_BTN + (L.MORE_BTN - L.MORE_ICON) / 2
+        # The "…" at the window's right edge, as Notes puts its toolbar's: its symbol PANE_PAD in
+        # from the edge, mirroring the header's PANE_PAD on the pane's left, at every width; on
+        # the title's line. The title stops (and is cut) before it.
+        more_x = w - L.PANE_PAD - (L.MORE_BTN + L.MORE_ICON) / 2
         self.more_button.move(round(more_x), round(y - 2 + (th - L.MORE_BTN) / 2))
-        title_w = (more_x - L.ACTION_GAP if self.more_button.isVisibleTo(self) else cx + cw) - cx
+        title_w = (round(more_x) - L.ACTION_GAP if self.more_button.isVisibleTo(self) else w - L.PANE_PAD) - cx
         self.title_view.setGeometry(round(cx - L.TITLE_EDIT_PAD), round(y - 2), round(title_w + L.TITLE_EDIT_PAD), th)
         self.title_box.setGeometry(self.title_view.geometry())
         ffh = self.title_field.sizeHint().height()
         # The field's text where the title's was: the same first glyph, on whole points (a field
         # sits on whole points), and the line edit's own 2 pt text margin taken back.
         fy = round((th - ffh) / 2)
-        self.title_field.setGeometry(round(L.TITLE_EDIT_PAD - 2 - self.title_view.bearing()), fy, round(cw - 2), ffh)
+        self.title_field.setGeometry(round(L.TITLE_EDIT_PAD - 2 - self.title_view.bearing()), fy, round(title_w - 2), ffh)
         # The title's baseline where the field puts its text (QLineEdit: a 1 pt margin, then the
         # line centred on whole points), so nothing moves when the rename opens.
         fm = QFontMetrics(self.title_field.font())
@@ -1219,6 +1238,25 @@ class MeetingsWindow(LyssnaWindow):
             y += ih + (L.ROW_GAP if item.kind == "meeting" else 0.0)
         y += L.LIST_BOTTOM
         self.doc.resize(round(width), round(max(y, visible)))
+        self._update_rules()
+
+    def _update_rules(self) -> None:
+        """A hairline between two rows of a day, from the text's left edge to the row's right
+        inset, as Notes divides its notes; none beside the chosen row or the one under the
+        cursor, whose fill marks them already."""
+        if not self.built:
+            return
+        rules = []
+        for a, b in zip(self.items, self.items[1:], strict=False):
+            if not (isinstance(a, MeetingRow) and isinstance(b, MeetingRow)):
+                continue
+            if a.selected or b.selected or a.hovered or b.hovered:
+                continue
+            g = a.geometry()
+            rules.append(QRectF(g.x() + L.ROW_PAD_X, g.y() + g.height(), g.width() - 2 * L.ROW_PAD_X, 1))
+        if rules != self.doc.rules:
+            self.doc.rules = rules
+            self.doc.update()
 
     # -- choosing ----------------------------------------------------------------------------
 
@@ -1236,6 +1274,7 @@ class MeetingsWindow(LyssnaWindow):
             if row.selected != (row.meeting_id == meeting_id):
                 row.selected = row.meeting_id == meeting_id
                 row.update()
+        self._update_rules()
         row = next((r for r in self.rows() if r.meeting_id == meeting_id), None)
         if row is not None:
             self.list_scroll.ensureWidgetVisible(row, 0, round(L.HEADER_ABOVE + 16))
@@ -1475,46 +1514,33 @@ class MeetingsWindow(LyssnaWindow):
             return
         log.info("meetings: a transcript was exported (%s)", kind)
 
-    def _more_rows(self) -> list[tuple[str, Callable[[], None]]]:
-        rows = []
+    def _menu_rows(self, meeting: Meeting, rename: Callable[[str], None]) -> list:
+        """The meeting's menu, one menu for the list's right-click and the "…" button: (title,
+        symbol, what picking it does with the meeting's id, enabled) rows in groups, None
+        between groups, as Notes' note menu. `rename` renames where the menu was opened (the
+        row, or the title in the header). What cannot be done to the meeting now (copy a
+        transcript not written yet, delete a meeting being recorded or written) is disabled."""
+        has_text = meeting.status == DONE and bool(meeting.turns)
+        rows: list = [(L.MENU_RENAME, "pencil", rename, True), None,
+                      (L.MENU_COPY, "doc.on.doc", self._copy_from_list, has_text),
+                      (L.MENU_COPY_AI, "doc.on.doc", self._copy_ai_from_list, has_text),
+                      (L.MENU_EXPORT, "square.and.arrow.up", self._export_from_list, has_text)]
         if self.on_open_folder is not None:
-            rows.append((L.OPEN_FOLDER, self.open_folder))
-        rows.append((L.DELETE, self.delete_meeting))
+            rows += [None, (L.OPEN_FOLDER, "folder", self.on_open_folder, deletable(meeting))]
+        rows += [None, (L.DELETE, "trash", self.delete_from_list, deletable(meeting))]
         return rows
+
+    def _more_rows(self) -> list:
+        return self._menu_rows(self._meeting, lambda _id: self.edit_title()) if self._meeting is not None else []
+
+    def _row_menu_rows(self, meeting: Meeting) -> list:
+        return self._menu_rows(meeting, self.rename_in_list)
 
     def more_menu(self, button: QWidget) -> None:
         if self._meeting is None:
             return
         corner = button.mapToGlobal(QPoint(0, button.height() + 4))
-        rows = self._more_rows()
-        if getattr(host.window, "NATIVE_MENUS", False):
-            native = [(title, False, True) for title, _action in rows]
-            if host.window.pop_up_menu(native, corner.x(), corner.y(), lambda i: rows[i][1]()):
-                return
-        self._menu = self._more_menu()
-        self._menu.popup(corner)
-
-    def _more_menu(self) -> QMenu:
-        menu = QMenu(self)
-        menu.setToolTipsVisible(False)
-        menu.setStyleSheet(menu_style())
-        for title, action in self._more_rows():
-            menu.addAction(title).triggered.connect(lambda _checked=False, fn=action: fn())
-        return menu
-
-    def _row_menu_rows(self, meeting: Meeting) -> list:
-        """The list's right-click menu for `meeting`: (title, action, enabled) rows, None for a
-        separator. The titles are the meeting's own buttons' and "…" menu's; what cannot be done
-        to the meeting now (copy a transcript not written yet, delete a meeting being recorded
-        or written) is shown disabled."""
-        has_text = meeting.status == DONE and bool(meeting.turns)
-        rows: list = [(L.RENAME, self.rename_in_list, True),
-                      (L.COPY, self._copy_from_list, has_text),
-                      (L.EXPORT, self._export_from_list, has_text)]
-        if self.on_open_folder is not None:
-            rows.append((L.OPEN_FOLDER, self.on_open_folder, deletable(meeting)))
-        rows += [None, (L.DELETE, self.delete_from_list, deletable(meeting))]
-        return rows
+        self._pop_up(self._more_rows(), self._meeting.id, corner)
 
     def row_menu(self, meeting_id: str, at: QPoint) -> None:
         """Choose the meeting and open its menu with its corner at the global point `at`."""
@@ -1522,33 +1548,48 @@ class MeetingsWindow(LyssnaWindow):
         if meeting is None or all(m.id != meeting_id for m in self._list):
             return
         self.select(meeting_id, focus_list=True)
-        rows = self._row_menu_rows(meeting)
+        self._pop_up(self._row_menu_rows(meeting), meeting_id, at)
+
+    def _pop_up(self, rows: list, meeting_id: str, at: QPoint) -> None:
+        """The system's own menu where there is one (with each row's symbol), else ours."""
         if getattr(host.window, "NATIVE_MENUS", False):
-            native = [None if r is None else (r[0], False, r[2]) for r in rows]
-            if host.window.pop_up_menu(native, at.x(), at.y(), lambda i: rows[i][1](meeting_id)):
+            native = [None if r is None else (r[0], False, r[3], r[1]) for r in rows]
+            if host.window.pop_up_menu(native, at.x(), at.y(), lambda i: rows[i][2](meeting_id)):
                 return
-        self._menu = self._row_menu(meeting)
+        self._menu = self._qt_menu(rows, meeting_id)
         self._menu.popup(at)
 
+    def _more_menu(self) -> QMenu:
+        return self._qt_menu(self._more_rows(), self._meeting.id if self._meeting is not None else "")
+
     def _row_menu(self, meeting: Meeting) -> QMenu:
+        return self._qt_menu(self._row_menu_rows(meeting), meeting.id)
+
+    def _qt_menu(self, rows: list, meeting_id: str) -> QMenu:
+        """The menu drawn by Qt (Windows), in the app's menu style, text only: the app's own icon
+        set has no pencil, folder or trash, and a menu with icons on some rows only reads wrong."""
         menu = QMenu(self)
         menu.setToolTipsVisible(False)
         # The separator a hairline, as the window's own (Qt's default is near black in the dark).
         menu.setStyleSheet(menu_style() + f" QMenu::separator {{ height: 1px; background: {css(theme.hairline())};"
                                           f" margin: 4px 8px; }}")
-        for row in self._row_menu_rows(meeting):
+        for row in rows:
             if row is None:
                 menu.addSeparator()
                 continue
-            title, action, enabled = row
+            title, _symbol, action, enabled = row
             item = menu.addAction(title)
             item.setEnabled(enabled)
-            item.triggered.connect(lambda _checked=False, fn=action, mid=meeting.id: fn(mid))
+            item.triggered.connect(lambda _checked=False, fn=action: fn(meeting_id))
         return menu
 
     def _copy_from_list(self, meeting_id: str) -> None:
         self.select(meeting_id)
         self.copy_transcript()
+
+    def _copy_ai_from_list(self, meeting_id: str) -> None:
+        self.select(meeting_id)
+        self.copy_for_ai()
 
     def _export_from_list(self, meeting_id: str) -> None:
         self.select(meeting_id)
@@ -1649,12 +1690,13 @@ _PRODUCT_SYNC = (
     ("s2", 1905, "Thanks."),
 )
 
-_OTHER_MEETINGS = (  # (days ago, hour, minute, title, minutes, status)
-    (0, 11, 0, "Design review: settings window", 52, DONE),
-    (1, 16, 30, "Hiring debrief", 28, DONE),
-    (1, 9, 15, "Weekly planning", 41, DONE),
-    (3, 14, 0, "Customer call with Nordbank, the support team and their new operations lead", 47, DONE),
-    (4, 10, 5, "", 12, FAILED),
+_OTHER_MEETINGS = (  # (days ago, hour, minute, title, minutes, status, the first words)
+    (0, 11, 0, "Design review: settings window", 52, DONE, "Let's go through the settings window screen by screen."),
+    (1, 16, 30, "Hiring debrief", 28, DONE, "I liked her answer on the system design question a lot."),
+    (1, 9, 15, "Weekly planning", 41, DONE, "Three things this week, and the release is the big one."),
+    (3, 14, 0, "Customer call with Nordbank, the support team and their new operations lead", 47, DONE,
+     "Thanks for making the time, we have about forty minutes."),
+    (4, 10, 5, "", 12, FAILED, ""),
 )
 
 
@@ -1666,7 +1708,8 @@ def _turns(script) -> list[dict]:
     return turns
 
 
-def _preview_store(*, meetings: bool = True, writing: bool = False) -> tuple[MeetingStore, Callable[[], datetime]]:
+def _preview_store(*, meetings: bool = True, writing: bool = False,
+                   nobody: bool = False) -> tuple[MeetingStore, Callable[[], datetime]]:
     import tempfile
     from datetime import timedelta
 
@@ -1675,14 +1718,14 @@ def _preview_store(*, meetings: bool = True, writing: bool = False) -> tuple[Mee
     store = MeetingStore(directory=folder, now=lambda: clock_["t"])
     if meetings:
         short = _turns(_PRODUCT_SYNC[:8])
-        for days_ago, hour, minute, title, minutes, status in reversed(_OTHER_MEETINGS):
+        for days_ago, hour, minute, title, minutes, status, first in reversed(_OTHER_MEETINGS):
             clock_["t"] = (_PREVIEW_NOW - timedelta(days=days_ago)).replace(hour=hour, minute=minute).astimezone()
             m = store.create(title)
             store.update(m.id, seconds=minutes * 60)
             if status == FAILED:
                 store.fail(m.id, "The meeting's recording is missing.")
             else:
-                store.finish(m.id, short, {"s1": "Maya", "s2": "Jonas"})
+                store.finish(m.id, [dict(short[0], text=first), *short[1:]], {"s1": "Maya", "s2": "Jonas"})
         clock_["t"] = _PREVIEW_NOW.replace(hour=15, minute=30).astimezone()
         m = store.create("Product sync")
         store.update(m.id, seconds=35 * 60 + 12)
@@ -1691,13 +1734,18 @@ def _preview_store(*, meetings: bool = True, writing: bool = False) -> tuple[Mee
             clock_["t"] = _PREVIEW_NOW.replace(hour=16, minute=20).astimezone()
             w = store.create("Roadmap check-in")
             store.update(w.id, seconds=38 * 60, status=PROCESSING)
+        if nobody:  # a few seconds, and nobody heard
+            clock_["t"] = _PREVIEW_NOW.replace(hour=16, minute=52).astimezone()
+            n = store.create("")
+            store.update(n.id, seconds=6)
+            store.finish(n.id, [], {})
     clock_["t"] = _PREVIEW_NOW.astimezone()
     return store, lambda: clock_["t"]
 
 
-def _preview_window(*, meetings: bool = True, writing: bool = False, width: float = L.W,
+def _preview_window(*, meetings: bool = True, writing: bool = False, nobody: bool = False, width: float = L.W,
                     height: float = L.H) -> MeetingsWindow:
-    store, now = _preview_store(meetings=meetings, writing=writing)
+    store, now = _preview_store(meetings=meetings, writing=writing, nobody=nobody)
     w = MeetingsWindow(store, on_open_folder=lambda _id: None, progress=lambda _id: 0.4, now=now, on_start=lambda: None)
     w.prepare()
     w.resize(round(width), round(height))
@@ -1709,16 +1757,6 @@ def _preview_hover() -> QWidget:
     w = _preview_window()
     w.rows()[2].set_hover(True)
     w.title_view.hovered = True
-    return w
-
-
-def _preview_row_hover() -> QWidget:
-    """A row under the cursor with its delete icon, and the cursor on the icon of another."""
-    w = _preview_window()
-    w.rows()[1].set_hover(True)
-    row = w.rows()[3]
-    row.set_hover(True)
-    row.delete.set_hover(True)
     return w
 
 
@@ -1785,11 +1823,11 @@ PREVIEWS = {
     "meetings.transcript": _preview_window,
     "meetings.end": _preview_scrolled,
     "meetings.hover": _preview_hover,
-    "meetings.row-hover": _preview_row_hover,
     "meetings.row-menu": _preview_row_menu,
     "meetings.row-rename": _preview_row_rename,
     "meetings.empty": lambda: _preview_window(meetings=False),
     "meetings.writing": lambda: _preview_window(writing=True),
+    "meetings.nobody": lambda: _preview_window(nobody=True),
     "meetings.search": _preview_search,
     "meetings.rename-speaker": _preview_rename_speaker,
     "meetings.rename-title": _preview_rename_title,

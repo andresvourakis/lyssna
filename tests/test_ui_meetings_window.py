@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence
+from PySide6.QtWidgets import QWidget
 
 from lyssna.meeting.store import MeetingStore
 from lyssna.ui import meetings_window as MW
@@ -140,10 +141,11 @@ def test_grouped_by_day_newest_first_with_status_words(make, store, clock):
     add(store, clock, "Live", NOW - timedelta(minutes=5), status="recording")
     w = make()
     assert kinds(w) == ["header", "meeting", "meeting", "meeting", "header", "meeting", "header", "meeting"]
+    first = "Shall we start with the budget? Yes, I have the numbers. They are in the shared folder. Send them to me after."
     assert list_texts(w) == [
         "Today", "Live", "16:55 · Recording…", "Being written", "15:00 · Writing the transcript…",
-        "Morning", "11:00 · 2 min",
-        "Yesterday", "Yesterday's", "17:00 · 34 min",
+        "Morning", "11:00 · 2 min", first,  # a done meeting's first words after its time
+        "Yesterday", "Yesterday's", "17:00 · 34 min", first,
         "Wed 25 Nov", "Old one", "17:00 · Could not be transcribed",
     ]
 
@@ -452,8 +454,8 @@ def test_delete_asks_first_then_selects_the_next(make, store, clock):
     asked = []
     w._confirm = lambda message, info, ok, then: asked.append((message, info, ok, then))
     rows = w._more_rows()
-    assert [t for t, _ in rows] == [L.DELETE]
-    rows[0][1]()
+    assert [r[0] for r in rows if r] == [L.MENU_RENAME, L.MENU_COPY, L.MENU_COPY_AI, L.MENU_EXPORT, L.DELETE]
+    rows[-1][2](b)
     assert asked[0][:3] == ("Delete this meeting?", "The transcript is removed from this computer.", "Delete")
     assert store.get(b) is not None  # nothing yet
     asked[0][3]()
@@ -476,11 +478,12 @@ def test_open_folder_is_offered_when_the_app_gives_it(make, store, clock):
     opened = []
     w = make(on_open_folder=opened.append)
     rows = w._more_rows()
-    assert [t for t, _ in rows] == [L.OPEN_FOLDER, L.DELETE]
-    rows[0][1]()
+    assert [r[0] for r in rows if r][-2:] == [L.OPEN_FOLDER, L.DELETE]
+    rows[-3][2](mid)
     assert opened == [mid]
     menu = w._more_menu()
-    assert [a.text() for a in menu.actions()] == [L.OPEN_FOLDER, L.DELETE]
+    assert [a.text() for a in menu.actions()][-3:] == [L.OPEN_FOLDER, "", L.DELETE]
+    assert [a.text() for a in menu.actions() if not a.isSeparator()][-2:] == [L.OPEN_FOLDER, L.DELETE]
 
 
 # -- search --------------------------------------------------------------------------------
@@ -604,7 +607,7 @@ def test_previews_build(qapp):
         widget.deleteLater()
 
 
-# -- the list: right-click, keys, hover delete, rename in place ---------------------------------
+# -- the list: right-click, keys, rename in place ---------------------------------
 
 
 def three(store, clock):
@@ -636,15 +639,20 @@ def test_the_row_menu_acts_on_the_clicked_row_and_selects_it(make, store, clock,
     row = next(r for r in w.rows() if r.meeting_id == b)
     w.row_menu(row.meeting_id, QPoint(10, 20))
     assert w.selected_id() == b and popped == [QPoint(10, 20)]
-    assert [x.text() for x in w._menu.actions()] == [L.RENAME, L.COPY, L.EXPORT, L.OPEN_FOLDER, "", L.DELETE]
-    assert w._menu.actions()[4].isSeparator()
-    assert all(x.isEnabled() for x in w._menu.actions())
-    w._menu.actions()[1].trigger()
+    acts = w._menu.actions()
+    # Title Case, in groups as Notes' note menu; Delete alone at the end, without an ellipsis.
+    assert [x.text() for x in acts] == [L.MENU_RENAME, "", "Copy Transcript", "Copy for AI", "Export…", "",
+                                        "Show in Folder", "", "Delete"]
+    assert [x.isSeparator() for x in acts] == [False, True, False, False, False, True, False, True, False]
+    assert all(x.isEnabled() for x in acts)
+    acts[2].trigger()
     assert no_side_effects == [store.export_text(b)]
-    w._menu.actions()[3].trigger()
+    acts[3].trigger()
+    assert no_side_effects[-1] == store.for_ai(b)
+    acts[6].trigger()
     assert opened == [b]
     asked = asks(w)
-    w._menu.actions()[5].trigger()
+    acts[8].trigger()
     assert asked[0][:3] == (L.DELETE_ASK, L.DELETE_INFO, L.DELETE_OK)
     asked[0][3]()
     assert store.get(b) is None and w.selected_id() == a  # the next one down
@@ -669,8 +677,10 @@ def test_the_native_row_menu_gets_a_separator_and_the_rows_actions(make, store, 
     monkeypatch.setattr(host, "window", SimpleNamespace(NATIVE_MENUS=True, pop_up_menu=pop_up_menu))
     w = make()
     w.row_menu(a, QPoint(0, 0))
-    assert shown[0] == [(L.RENAME, False, True), (L.COPY, False, True), (L.EXPORT, False, True), None,
-                        (L.DELETE, False, True)]
+    assert shown[0] == [(L.MENU_RENAME, False, True, "pencil"), None,
+                        (L.MENU_COPY, False, True, "doc.on.doc"), (L.MENU_COPY_AI, False, True, "doc.on.doc"),
+                        (L.MENU_EXPORT, False, True, "square.and.arrow.up"), None,
+                        (L.DELETE, False, True, "trash")]
     assert w.selected_id() == a and w._renaming == a
     assert b
 
@@ -683,14 +693,11 @@ def test_a_meeting_being_written_or_recorded_cannot_be_deleted_from_the_list(mak
     for mid in (proc, rec):
         meeting = store.get(mid)
         rows = [r for r in w._row_menu_rows(meeting) if r is not None]
-        assert [(t, e) for t, _a, e in rows] == [(L.RENAME, True), (L.COPY, False), (L.EXPORT, False),
-                                                 (L.OPEN_FOLDER, False), (L.DELETE, False)]
+        assert [(t, e) for t, _s, _a, e in rows] == [(L.MENU_RENAME, True), (L.MENU_COPY, False), (L.MENU_COPY_AI, False),
+                                                     (L.MENU_EXPORT, False), (L.OPEN_FOLDER, False), (L.DELETE, False)]
         w.select(mid, focus_list=True)
         key(w, Qt.Key.Key_Delete)
         w.delete_from_list(mid)
-        row = w._row(mid)
-        row.set_hover(True)
-        assert row.delete.isHidden()  # no hover delete either
     assert asked == [] and store.get(proc) is not None and store.get(rec) is not None
 
 
@@ -792,23 +799,78 @@ def test_choosing_another_row_saves_a_rename(make, store, clock):
     assert store.get(b).title == "Saved" and w._renaming is None and w.selected_id() == a
 
 
-def test_the_hover_delete_shows_and_hides(make, store, clock):
+def test_rows_have_no_buttons(make, store, clock):
+    """As in Notes, a row is only a row: nothing to click by mistake, under the cursor or not."""
     _a, b, _c = three(store, clock)
     w = make()
     row = w._row(b)
-    assert row.delete.isHidden()
     row.set_hover(True)
-    assert not row.delete.isHidden() and row.delete.toolTip() == L.DELETE_TIP
-    # Centred on the row's height; its symbol's right edge ROW_PAD_X in from the row's.
-    assert row.delete.y() + row.delete.height() / 2 == pytest.approx(row.height() / 2, abs=0.5)
-    assert row.delete.x() + (L.ROW_ICON_BTN + L.ROW_ICON) / 2 == pytest.approx(row.width() - L.ROW_PAD_X, abs=0.5)
-    row.set_hover(False)
-    assert row.delete.isHidden()
-    asked = asks(w)
-    row.set_hover(True)
-    row.delete.perform_click()
-    assert w.selected_id() == b and len(asked) == 1  # chosen first, so the sheet's "this meeting" is it
-    w.rename_in_list(b)
-    row = w._row(b)
-    row.set_hover(True)
-    assert row.delete.isHidden()  # never on the row being renamed
+    assert [c for c in row.children() if isinstance(c, QWidget) and not c.isHidden()] == []
+
+
+def test_both_menus_are_one_menu(make, store, clock):
+    """The "…" button's menu has the right-click menu's rows, symbols and groups; its Rename
+    renames in the header."""
+    mid = add(store, clock)
+    w = make(on_open_folder=lambda _id: None)
+    strip = lambda rows: [None if r is None else (r[0], r[1], r[3]) for r in rows]  # noqa: E731
+    assert strip(w._more_rows()) == strip(w._row_menu_rows(store.get(mid)))
+    w._more_rows()[0][2](mid)
+    assert w._editing_title and w._renaming is None
+
+
+def test_a_row_shows_the_meetings_first_words(make, store, clock):
+    add(store, clock, "Silent", NOW - timedelta(hours=2), turns=[], seconds=6)
+    add(store, clock, "Budget")
+    w = make()
+    assert w.rows()[0].snippet.startswith("Shall we start with the budget?")
+    assert w.rows()[1].texts() == ["Silent", "15:00 · 6 s", "Nobody was heard"]
+    assert L.snippet(["  Two   words ", "more"]) == "Two words more"
+    assert len(L.snippet(["word " * 100])) == L.SNIPPET_MAX
+
+
+def test_hairlines_between_rows_but_not_beside_the_chosen_one(make, store, clock):
+    a = add(store, clock, "A", NOW - timedelta(hours=4))
+    b = add(store, clock, "B", NOW - timedelta(hours=3))
+    c = add(store, clock, "C", NOW - timedelta(hours=2))
+    d = add(store, clock, "D", NOW - timedelta(hours=1))
+    add(store, clock, "Yesterday", NOW - timedelta(days=1))
+    w = make()
+
+    def below():  # the rows with a hairline under them
+        rows = {r.meeting_id: r for r in w.rows()}
+        return {mid for mid, r in rows.items() for rule in w.doc.rules if rule.y() == r.y() + r.height()}
+
+    assert below() == {c, b}  # D is chosen: nothing under it; nothing across the day's end under A
+    rule = w.doc.rules[0]
+    row = w.rows()[0]
+    assert rule.x() == row.x() + L.ROW_PAD_X and rule.width() == row.width() - 2 * L.ROW_PAD_X and rule.height() == 1
+    w.select(b)
+    assert below() == {d}  # not above or below B
+    w._row(d).set_hover(True)
+    assert below() == set()
+    assert a
+
+
+def test_the_menu_button_sits_at_the_windows_edge_at_every_width(make, store, clock):
+    add(store, clock, "A title long enough to run under the menu button if nothing stopped it " * 3)
+    w = make()
+    for width in (L.MIN_W, 1000, 1500, 2400):
+        w.resize(round(width), round(L.H))
+        w._layout()  # a hidden window hears no resize event
+        b = w.more_button
+        glyph_right = b.x() + (L.MORE_BTN + L.MORE_ICON) / 2
+        assert glyph_right == pytest.approx(width - L.PANE_PAD, abs=0.5)  # mirrors the header's left inset
+        assert w.title_view.x() + w.title_view.width() <= b.x() + (b.width() - L.MORE_BTN) / 2 - L.ACTION_GAP + 0.5
+        assert w.title_field.x() + w.title_field.width() + w.title_box.x() <= b.x()
+        assert w.rule.x() == L.LIST_W + 1 and w.rule.x() + w.rule.width() == width
+        assert w.transcript.col_w <= L.COLUMN_MAX  # the reading column is as it was
+
+
+def test_a_meeting_nobody_was_heard_in_has_no_action_row_and_a_centred_line(make, store, clock):
+    add(store, clock, "Quick", turns=[], seconds=6)
+    w = make()
+    assert w.state.texts() == [L.NOBODY_LINE]
+    assert all(b.isHidden() for b in (w.copy_button, w.ai_button, w.export_button))
+    block, _lines = w.state._block()
+    assert w.state._top(block) == round((w.state.height() - block) / 2)

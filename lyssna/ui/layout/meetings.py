@@ -37,12 +37,15 @@ ROW_SUB_SIZE = 12.0
 ROW_LINE_GAP = 3.0            # title to the line under it
 SELECTED_ALPHA = 0.11         # the chosen row's tint (content at this alpha)
 HOVER_ALPHA = 0.035           # a row under the cursor
-ROW_ICON_BTN = 28.0           # the hover delete's round hit area (RowIcon's, as History's rows)...
-ROW_ICON = 12.0               # ...and its symbol, as the History dictionary's delete
+SNIPPET_ALPHA = 0.40          # the meeting's first words after its time, quieter than the time (0.60)
+SNIPPET_GAP = 6.0             # the time and length to the first words
+SNIPPET_MIN = 24.0            # less room than this and the first words are left out
+SNIPPET_TURNS = 4             # the first words come from at most this many turns
+SNIPPET_MAX = 160             # characters kept: far more than a row shows
 ROW_FIELD_H = 24.0            # the rename field over a row's title
 ROW_FIELD_PAD = 6.0           # its box reaches this far left of the title's text
-HEADER_SIZE = 12.0            # the day headers
-HEADER_ABOVE = 18.0
+HEADER_SIZE = 13.0            # the day headers: a size above the dim line under a title (12)
+HEADER_ABOVE = 20.0
 HEADER_ABOVE_FIRST = 6.0
 HEADER_BELOW = 6.0
 LIST_BOTTOM = 16.0
@@ -151,13 +154,17 @@ EXPORT = "Export…"
 COPIED = "Copied"
 NOT_SAVED = "Could not save"
 MORE = "More"
-DELETE = "Delete meeting…"
-OPEN_FOLDER = "Show in folder"
+# The meeting's menu (right-click on a row, and the "…" button), in Title Case as menus are;
+# Delete has no ellipsis, as in Notes, though it still asks first.
+MENU_RENAME = "Rename"
+MENU_COPY = "Copy Transcript"
+MENU_COPY_AI = COPY_AI
+MENU_EXPORT = EXPORT
+OPEN_FOLDER = "Show in Folder"
+DELETE = "Delete"
 DELETE_ASK = "Delete this meeting?"
 DELETE_INFO = "The transcript is removed from this computer."
 DELETE_OK = "Delete"
-DELETE_TIP = "Delete"         # the hover icon on a row in the list
-RENAME = "Rename"             # the list's right-click menu
 RENAME_TIP = "Click to rename"
 SPEAKER_TIP = "Click to rename this speaker"
 
@@ -175,6 +182,7 @@ RECORDING_LINE = "The transcript is written when the meeting stops."
 WRITING_LINE = "This takes a few minutes. You can close this window."
 FAILED_LINE = "The transcript could not be made."
 NOBODY_LINE = "Nobody was heard in this meeting."
+NOBODY_SNIPPET = "Nobody was heard"
 
 EXPORT_TITLE = "Export the transcript"
 EXPORT_FILTERS = ("Markdown (*.md)", "Plain text (*.txt)")
@@ -191,6 +199,13 @@ def row_line(time: str, status: str, length: str) -> str:
 def status_word(status: str) -> str:
     """What a meeting that is not done shows instead of its length ("" for a done one)."""
     return {"recording": RECORDING, "processing": WRITING, "failed": FAILED}.get(status, "")
+
+
+def snippet(texts: list[str]) -> str:
+    """The first words of a meeting for its row in the list, on one line ("Nobody was heard"
+    for a meeting with none)."""
+    words = " ".join(" ".join(texts).split())
+    return words[:SNIPPET_MAX] if words else NOBODY_SNIPPET
 
 
 def speakers_text(n: int) -> str:
