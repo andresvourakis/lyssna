@@ -25,7 +25,6 @@ from lyssna.ui.layout.pill import (
     LINGER_SECS,
     MARGIN,
     MENU_DISC,
-    MENU_H,
     MENU_MIC_H,
     MENU_W,
     WAVE_EVERY,
@@ -34,9 +33,10 @@ from lyssna.ui.layout.pill import (
 )
 from lyssna.ui.layout.wave import CAPSULE_H, CAPSULE_INSET, CAPSULE_W, SLIVER_H, SLIVER_W, capsule_centre
 
+MENU_LEN = MENU_MIC_H + 3 * (DOCK_GAP_V + MENU_DISC)  # the dictate capsule and three discs
 VF = (0.0, 25.0, 1440.0, 875.0)  # the fake screen's usable area (Mac-style); the tests never see a real one
 ACTIONS = ("toggle", "stop", "back", "forward", "set_speed", "seek_to", "set_voice", "layout", "dictation_layout",
-           "dictate", "dictate_stop", "dictate_cancel", "read_selection", "history")
+           "dictate", "dictate_stop", "dictate_cancel", "read_selection", "history", "meeting_start", "meeting_stop")
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +87,7 @@ def pill(qapp, monkeypatch):
     p._stop_wave_timer()
     for kit in p._kits.values():
         kit["wave"].stop()
+        kit["meeting"].stop()
     if p._grow_anim is not None:
         p._grow_anim.stop()
     for panel in (p, p.zone, p.flat_zone):
@@ -460,7 +461,7 @@ def test_a_cursor_pressed_against_the_edge_beside_the_menu_keeps_it_open(clocked
     assert (x, w) == (1440 - SLIVER_W, SLIVER_W)  # the squiggle's window is flush with the edge
     p.mouse_entered()
     settle(p)
-    assert p.form == "menu" and len(p.menu_hovers) == 3
+    assert p.form == "menu" and len(p.menu_hovers) == 4
     mx, _my, mw, _mh = frame(p)
     assert mx + mw == 1440 - DOCK_GAP
     for i in range(1, 40):  # four seconds against the edge at the squiggle's height, jittering
@@ -660,14 +661,18 @@ def test_the_menu_matches_the_mac(pill):
     assert pill.form == "menu" and pill.content is pill.menu_host and pill._watch is not None
     x, y, w, h = frame(pill)
     assert x == 1440 - DOCK_GAP - MENU_W and y + h / 2 == pytest.approx(rest_cy, abs=1)
-    assert (w, h) == (MENU_W, MENU_H)
-    assert not any(v.isHidden() for v in (pill.menu_dictate, pill.menu_read, pill.menu_history))
-    d, r, hi = (v.geometry() for v in (pill.menu_dictate, pill.menu_read, pill.menu_history))
-    # bottom to top: the dictate capsule, read selection, history, DOCK_GAP_V apart
-    assert d.y() + d.height() == MENU_H and (d.width(), d.height()) == (CAP_W, MENU_MIC_H)
-    assert r.y() + r.height() + DOCK_GAP_V == d.y() and hi.y() + hi.height() + DOCK_GAP_V == r.y()
-    for item in (d, r, hi):
+    assert (w, h) == (MENU_W, MENU_LEN)
+    items = (pill.menu_dictate, pill.menu_read, pill.menu_meeting, pill.menu_history)
+    assert not any(v.isHidden() for v in items)
+    d, r, m, hi = (v.geometry() for v in items)
+    # bottom to top: the dictate capsule, read selection, record a meeting, history, DOCK_GAP_V apart
+    assert d.y() + d.height() == MENU_LEN and (d.width(), d.height()) == (CAP_W, MENU_MIC_H)
+    assert r.y() + r.height() + DOCK_GAP_V == d.y() and m.y() + m.height() + DOCK_GAP_V == r.y()
+    assert hi.y() + hi.height() + DOCK_GAP_V == m.y() and hi.y() == 0
+    assert (r.width(), r.height()) == (m.width(), m.height()) == (hi.width(), hi.height()) == (MENU_DISC, MENU_DISC)
+    for item in (d, r, m, hi):
         assert item.x() + item.width() / 2 == pytest.approx(MENU_W / 2)
+    assert pill.menu_meeting.icon == "record.circle"
 
 
 def test_the_bottom_menu_is_a_row(pill):
@@ -676,13 +681,16 @@ def test_the_bottom_menu_is_a_row(pill):
     rest_cx = centre(pill)[0]
     pill.mouse_entered()
     x, y, w, h = frame(pill)
-    assert (w, h) == (MENU_H, MENU_W) and y == 25 + DOCK_GAP and x + w / 2 == pytest.approx(rest_cx, abs=1)
-    d, r, hi = (v.geometry() for v in (pill.menu_dictate, pill.menu_read, pill.menu_history))
-    assert d.x() == 0 and r.x() == d.width() + DOCK_GAP_V and hi.x() == r.x() + r.width() + DOCK_GAP_V
+    assert (w, h) == (MENU_LEN, MENU_W) and y == 25 + DOCK_GAP and x + w / 2 == pytest.approx(rest_cx, abs=1)
+    d, r, m, hi = (v.geometry() for v in (pill.menu_dictate, pill.menu_read, pill.menu_meeting, pill.menu_history))
+    assert d.x() == 0 and r.x() == d.width() + DOCK_GAP_V and m.x() == r.x() + r.width() + DOCK_GAP_V
+    assert hi.x() == m.x() + m.width() + DOCK_GAP_V and hi.x() + hi.width() == MENU_LEN
+    for item in (d, r, m, hi):
+        assert item.y() + item.height() / 2 == pytest.approx(MENU_W / 2)
 
 
 @pytest.mark.parametrize(("item", "fired"), [("menu_read", "read_selection"), ("menu_dictate", "dictate"),
-                                             ("menu_history", "history")])
+                                             ("menu_history", "history"), ("menu_meeting", "meeting_start")])
 def test_a_menu_item_closes_the_menu_then_acts(pill, item, fired):
     pill.show_idle()
     pill.mouse_entered()
@@ -1429,3 +1437,364 @@ def test_previews_build(qapp):
         w.hide()
         w.deleteLater()
     QCoreApplication.processEvents()
+
+
+# -- meetings ------------------------------------------------------------------------------------
+
+
+def meeting(state="recording", seconds=754.0, progress=0.4, level=0.5, session=1, meeting_id="m1"):
+    from lyssna.meeting.session import MeetingStatus
+
+    return MeetingStatus(state=state, seconds=seconds, progress=progress, level=level, session=session,
+                         meeting_id=meeting_id)
+
+
+@pytest.fixture
+def meeting_pill(clocked):
+    """A player with a meeting recording, on the right edge."""
+    p = clocked
+    p.meeting_key = "Ctrl+Alt+M"
+    p._set_meeting(meeting())
+    return p
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+def test_a_meeting_takes_the_squiggles_place_on_each_edge(clocked, edge):
+    from lyssna.ui.layout.pill import CAP_W, MEET_ACROSS, MEET_H, MEET_MARK, MEET_WAVE_AT
+
+    p = clocked
+    p.dictation_layout = {"dock": edge, "y": -1.0}
+    p.show_idle()
+    rest = frame(p)
+    p._set_meeting(meeting())
+    assert p.form == "meeting" and p.content is p.meeting and p.shown[-1] == "meeting"
+    assert p.content is p._kits[edge == "bottom"]["meeting"] and p.margin > 0  # it casts a shadow
+    x, y, w, h = frame(p)
+    flat = edge == "bottom"
+    assert (w, h) == ((MEET_H, MEET_ACROSS) if flat else (MEET_ACROSS, MEET_H))
+    # Flush with the edge, like the squiggle, and centred where the squiggle was.
+    assert {"left": x, "right": 1440 - x - w, "bottom": y - 25}[edge] == 0
+    assert (x + w / 2 if flat else y + h / 2) == pytest.approx(rest[0] + rest[2] / 2 if flat else rest[1] + rest[3] / 2, abs=1)
+    body = p.meeting.body.geometry()
+    # The capsule CAPSULE_INSET in from the edge, as thick as the dictation capsule.
+    assert (body.width(), body.height()) == ((MEET_H, CAP_W) if flat else (CAP_W, MEET_H))
+    gap = {"left": body.left(), "right": w - body.right() - 1, "bottom": h - body.bottom() - 1}[edge]
+    assert gap == CAPSULE_INSET
+    # The dot concentric with the leading round end (top, or left), then the wave.
+    from PySide6.QtCore import QRectF
+
+    mark, wave = QRectF(p.meeting.mark.geometry()), QRectF(p.meeting.wave.geometry())
+    assert (mark.center().x(), mark.center().y()) == (CAP_W / 2, CAP_W / 2) and mark.width() == MEET_MARK
+    if flat:
+        assert wave.left() == MEET_WAVE_AT and wave.right() == MEET_H - (COMPACT_H - 36) / 2
+        assert wave.center().y() == CAP_W / 2
+    else:
+        assert wave.top() == MEET_WAVE_AT and wave.bottom() == MEET_H - (COMPACT_H - 36) / 2
+        assert wave.center().x() == CAP_W / 2
+    assert p.meeting.running and p.meeting.mark.mode == "recording" and p.meeting.wave.mode == "recording"
+    assert p.toast_anchor() == (frame(p), edge)
+
+
+def test_the_meeting_ends_back_to_the_squiggle(meeting_pill):
+    p = meeting_pill
+    assert p.form == "meeting"
+    p._set_meeting(meeting("processing"))
+    assert p.form == "meeting" and p.meeting.mark.mode == "processing" and p.meeting.wave.mode == "working"
+    assert p.meeting.mark.progress == pytest.approx(0.4)
+    p._set_meeting(meeting("done", progress=1.0))
+    assert p.form == "rest" and not any(k["meeting"].running for k in p._kits.values())
+    p._set_meeting(meeting("idle"))
+    assert p.form == "rest"
+
+
+def test_with_the_squiggle_off_the_meeting_still_shows(clocked):
+    p = clocked
+    p.idle_pill = False
+    p.hide = lambda: p.shown.clear()
+    p.show_idle()
+    assert p.shown == []
+    p._set_meeting(meeting())
+    assert p.form == "meeting" and p.shown == ["meeting"]
+    p._set_meeting(meeting("failed"))
+    assert p.shown == []
+
+
+def test_dictation_and_reading_win_and_carry_the_red_dot(meeting_pill):
+    p = meeting_pill
+    p._set_dictation("recording")
+    assert p.form == "dictate" and p._badge_centre() is not None
+    assert not p.meeting.running  # its wave stops while it is not shown
+    p._set_dictation("idle")
+    assert p.form == "meeting" and p.meeting.running
+    p._update(playing())
+    assert p.form == "card"
+    p._update(Status())
+    assert p.form == "meeting"
+    p.layout = {"dock": "left", "x": 0.0, "y": 0.5}
+    p._update(playing(session=2))
+    assert p.form == "sliver"
+    p._set_meeting(meeting("processing"))
+    assert p.form == "sliver"  # no form change while the reading shows; the red dot goes
+    p._update(Status())
+    assert p.form == "meeting" and p._edge == "left"  # the docked player's edge, as for the squiggle
+
+
+def test_the_red_dot_sits_at_the_leading_end_of_each_form(meeting_pill):
+    from lyssna.ui.layout.pill import CLOSE, CLOSE_TOP, MEET_BADGE_GAP, MEET_DOT, PAD
+
+    p = meeting_pill
+    r = MEET_DOT / 2
+    p._update(playing())  # the card: top left, level with the close button
+    assert p.form == "card" and p._badge_centre() == (PAD + r, CLOSE_TOP + CLOSE / 2)
+    p._update(Status())
+    p.dictation_layout = {"dock": "right", "y": -1.0}
+    p._set_dictation("recording")  # upright: above the capsule's top, on its axis
+    cap = p.dictate_capsule.geometry()
+    assert p._badge_centre() == (cap.x() + cap.width() / 2, cap.y() - MEET_BADGE_GAP - r)
+    p._set_dictation("idle")
+    p.dictation_layout = {"dock": "bottom", "y": -1.0}
+    p._set_dictation("recording")  # flat: left of the capsule's left end
+    cap = p.dictate_capsule.geometry()
+    assert p._badge_centre() == (cap.x() - MEET_BADGE_GAP - r, cap.y() + cap.height() / 2)
+    p._set_dictation("idle")
+    # It fits in the shadow margin, so it is drawn inside the window.
+    assert MEET_BADGE_GAP + MEET_DOT <= p.margin
+
+
+def test_the_red_dot_rule():
+    from lyssna.ui.layout.pill import meeting_badge
+
+    for form in ("card", "sliver", "pill", "dictate"):
+        assert meeting_badge(form, "recording") and not meeting_badge(form, "processing")
+        assert not meeting_badge(form, "idle")
+    for form in ("rest", "menu", "meeting", "meeting_open"):
+        assert not meeting_badge(form, "recording")
+
+
+def test_the_red_dot_is_painted_only_while_recording(meeting_pill):
+    from PySide6.QtGui import QImage, QPainter
+
+    p = meeting_pill
+    p._set_dictation("recording")
+    calls = []
+
+    class Spy(QPainter):
+        def drawEllipse(self, *args):
+            calls.append(args)
+            super().drawEllipse(*args)
+
+    img = QImage(400, 400, QImage.Format.Format_ARGB32_Premultiplied)
+    painter = Spy(img)
+    p.paint_over(painter)
+    assert len(calls) == 1
+    p._set_meeting(meeting("processing"))
+    p.paint_over(painter)
+    painter.end()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("edge", "style"), [("right", "sideways"), ("left", "sideways"), ("bottom", "sideways"),
+                                              ("right", "upright"), ("left", "upright"), ("bottom", "upright")])
+def test_hovering_the_meeting_opens_it_like_the_pill(meeting_pill, edge, style):
+    from lyssna.ui.layout.pill import CAP_W, MEET_H, meeting_open_parts, meeting_start_scale
+
+    p = meeting_pill
+    p.meeting_open_style = style
+    p.dictation_layout = {"dock": edge, "y": -1.0}
+    p.show_idle()
+    closed = frame(p)
+    p.mouse_entered()
+    assert p.form == "meeting_open" and p._watch is not None
+    host = p._meeting_open_kit()["meeting_open_host"]
+    assert p.content is host and host.edge == edge
+    lying = edge == "bottom" or style == "sideways"
+    assert host is p._kits[lying]["meeting_open_host"]
+    assert host.scale == pytest.approx(meeting_start_scale(*p._meeting_open_dims))  # it grows from the capsule
+    x, y, w, h = frame(p)
+    form = host.child
+    assert (w, h) == (form.width(), form.height())
+    if lying:
+        assert h == CAP_W and form.stop.isVisibleTo(form)
+    else:
+        assert w > CAP_W and h > MEET_H
+    gap = {"left": x, "right": 1440 - x - w, "bottom": y - 25}[edge]
+    assert gap == DOCK_GAP  # as far in from the edge as the open pill
+    along = (lambda f: f[0] + f[2] / 2) if edge == "bottom" else (lambda f: f[1] + f[3] / 2)
+    assert along(frame(p)) == pytest.approx(along(closed), abs=1)  # centred where the capsule was
+    assert form.time.text() == "12:34"
+    parts = meeting_open_parts(form.time.width() - 4, True, not lying)
+    assert (form.width(), form.height()) == tuple(round(v) for v in parts["size"])
+    settle(p)
+    assert host.scale == 1.0
+    p.cursor = (720.0, 460.0)
+    p._hover_tick()
+    p.clock[0] += HOVER_OUT_DELAY + 1e-6
+    p._hover_tick()
+    settle(p)
+    assert p.form == "meeting" and frame(p) == pytest.approx(closed)
+
+
+def test_the_open_meeting_keeps_its_length_as_the_seconds_count_and_grows_at_the_hour(meeting_pill):
+    p = meeting_pill
+    p.mouse_entered()
+    settle(p)
+    form = p._meeting_open_kit()["meeting_open"]
+    first = frame(p)
+    p._set_meeting(meeting(seconds=1999.0))
+    assert form.time.text() == "33:19" and frame(p) == first
+    p._set_meeting(meeting(seconds=4354.0))
+    assert form.time.text() == "1:12:34"
+    x, _y, w, _h = frame(p)
+    assert w > first[2] and x + w == first[0] + first[2]  # longer, still DOCK_GAP from the right edge
+
+
+def test_the_stop_disc_stops_the_meeting_with_its_tip(meeting_pill):
+    from lyssna.ui.layout.pill import FINISH_D
+
+    shown = []
+
+    class Tip:
+        def show_beside(self, anchor, edge, text, key):
+            shown.append((anchor[2:], edge, text, key))
+
+        def hide(self):
+            shown.append("hidden")
+
+    p = meeting_pill
+    p.tip = Tip()
+    p.mouse_entered()
+    settle(p)
+    p._stop_watch()  # the hover poll would read the real cursor, which is not on it
+    stop = p._meeting_open_kit()["meeting_open"].stop
+    assert stop.diameter == FINISH_D and stop.icon == "stop.fill"
+    stop.set_hover(True, animate=False)
+    pump(0.6)
+    assert shown == [((FINISH_D, FINISH_D), "right", "Stop the meeting", "Ctrl+Alt+M")]
+    stop.perform_click()
+    assert ("meeting_stop",) in p.fired and shown[-1] == "hidden"
+
+
+def test_writing_the_transcript_shows_the_percent_without_the_stop(meeting_pill):
+    p = meeting_pill
+    p.mouse_entered()
+    settle(p)
+    recording = frame(p)
+    p._set_meeting(meeting("processing", progress=0.4))
+    form = p._meeting_open_kit()["meeting_open"]
+    assert p.form == "meeting_open" and form.time.text() == "40%" and not form.stop.isVisibleTo(form)
+    assert form.mark.mode == "processing"
+    assert frame(p)[2] < recording[2]
+
+
+def test_the_menu_starts_a_meeting(pill):
+    pill.show_idle()
+    pill.mouse_entered()
+    pill.menu_meeting.perform_click()
+    assert pill.fired[-1] == ("meeting_start",) and pill.form == "rest"
+
+
+def test_the_meeting_capsule_drags_and_docks_like_the_squiggle(meeting_pill):
+    from lyssna.ui.layout.pill import MEET_ACROSS, MEET_H
+
+    p = meeting_pill
+    for origin, edge in (((700, 30), "bottom"), ((15, 500), "left"), ((1420, 500), "right")):
+        move(p, *origin)
+        p.drag_began()
+        p.drag_moved_mac(*origin)
+        p.drag_ended_mac(*origin)
+        assert p.form == "meeting" and p._edge == edge and p.fired[-1][:2] == ("dictation_layout", edge)
+        assert p.content is p._kits[edge == "bottom"]["meeting"] and p.meeting.edge == edge
+        _x, _y, w, h = frame(p)
+        assert (w, h) == ((MEET_H, MEET_ACROSS) if edge == "bottom" else (MEET_ACROSS, MEET_H))
+    p.mouse_entered()
+    move(p, 15, 500)  # the open form dragged too
+    p.drag_began()
+    p.drag_ended_mac(15, 500)
+    assert p.form == "meeting" and p._edge == "left"
+
+
+def test_the_auto_hide_rule():
+    from lyssna.ui.layout.pill import auto_hides
+
+    assert auto_hides("rest", True, True, False) and auto_hides("menu", True, True, False)
+    assert not auto_hides("rest", True, False, True) and not auto_hides("rest", False, True, True)
+    for form in ("meeting", "meeting_open"):
+        assert not auto_hides(form, True, True, False) and auto_hides(form, False, False, True)
+    assert not auto_hides("dictate", True, True, True) and not auto_hides("card", True, True, True)
+
+
+def test_a_recording_never_hides_with_the_option_off(hiding):
+    p = hiding
+    p.show_idle()
+    p._set_meeting(meeting())
+    assert p.form == "meeting" and p._auto_watch is None
+    for t in (100.0, 103.0, 110.0):
+        at(p, t)
+    settle(p)
+    assert not p._tucked and p.shown and p.meeting.slide == 0.0
+
+
+def test_with_hide_indicator_it_tucks_like_the_squiggle_and_comes_back_near(hiding):
+    from lyssna.ui.layout.pill import MEET_ACROSS
+
+    p = hiding
+    p.auto_hide = False  # the squiggle's own switch does not decide it
+    p.meeting_auto_hide = True
+    p._set_meeting(meeting())
+    assert p.form == "meeting" and p._auto_watch is not None
+    settle(p)
+    x = frame(p)[0]
+    at(p, 100.0)
+    at(p, 100.0 + LINGER_SECS)
+    assert p._tucked
+    settle(p)
+    assert p.meeting.slide == MEET_ACROSS and p.shown == [] and frame(p)[0] == x  # slid out inside its window
+    p.cursor = (x - 60, REST_CY)
+    at(p, 104.0)
+    assert not p._tucked and p.form == "meeting" and p.shown == ["meeting"]
+    settle(p)
+    assert p.meeting.slide == 0.0 and p.alpha() == 1.0
+
+
+def test_the_dot_breathes_unless_motion_is_reduced(meeting_pill, monkeypatch):
+    from lyssna.ui import mini_player as mp
+    from lyssna.ui import theme
+    from lyssna.ui.layout.pill import PULSE_LOW, PULSE_SECS
+
+    cap = meeting_pill.meeting
+    t0 = cap._t0
+    cap.tick(t0 + PULSE_SECS / 2)
+    assert cap.mark.level == pytest.approx(PULSE_LOW)
+    cap.tick(t0 + PULSE_SECS)
+    assert cap.mark.level == pytest.approx(1.0)
+    assert mp.breath(PULSE_SECS / 4) == pytest.approx((1 + PULSE_LOW) / 2)
+    monkeypatch.setattr(theme, "reduce_motion", lambda: True)
+    cap.tick(t0 + PULSE_SECS / 2)
+    assert cap.mark.level == 1.0
+
+
+def test_the_capsule_moves_only_on_screen(meeting_pill):
+    cap = meeting_pill.meeting
+    meeting_pill.panel.show()  # (the tests' order_front puts nothing on screen)
+    assert cap.running and cap.animating()
+    cap.hide()
+    assert not cap.animating()
+    cap.show()
+    assert cap.animating()
+    meeting_pill._set_meeting(meeting("done"))
+    assert not cap.running and not cap.animating()
+
+
+def test_meeting_updates_from_a_worker_are_coalesced(pill):
+    seen = []
+    real = pill._set_meeting
+    pill._set_meeting = lambda st: (seen.append((st.state, st.seconds)), real(st))
+    t = threading.Thread(target=lambda: [pill.meeting_update(meeting(seconds=1.0 + i / 10, level=i / 20))
+                                         for i in range(20)])
+    t.start()
+    t.join()
+    pump(until=lambda: bool(seen))
+    pump(0.05)
+    assert seen[0][0] == "recording" and len(seen) <= 2  # one per second shown, not one per tick
+    assert pill._meeting_level == pytest.approx(19 / 20)  # the level is stored at once, for the wave
+    assert pill.form == "meeting"

@@ -9,9 +9,16 @@ One window, one form in it at a time, every switch through _show_form:
              upright on a side edge and lying flat along the bottom
     rest     idle: the logo's squiggle on its edge, rippling now and then (may_wave); with
              auto-hide it slides out of sight until the cursor comes near
-    menu     the squiggle hovered: Dictate, Read selection and History
+    menu     the squiggle hovered: Dictate, Read selection, Record a meeting and History
     dictate  the dictation capsule on a screen edge with the wave meter; hands-free it grows a
              cancel and a finish button; while the speech is turned into text the wave breathes
+    meeting  while a meeting records or its transcript is written, in the squiggle's place: a
+             capsule as thick as the dictation one with the red dot breathing at its leading end
+             and the wave meter moving with the sound; while the transcript is written the dot
+             is a progress ring and the wave breathes
+    meeting_open  the meeting capsule hovered, grown the way the sliver grows into the pill: the
+             dot, the running time and the dark stop disc (the percentage, without the disc,
+             while the transcript is written)
 
 The card drags freely and never docks by dragging; its tuck button docks it on the nearest edge.
 A docked sliver or pill dragged near an edge docks there, and dropped away from every edge opens
@@ -23,6 +30,13 @@ Dictation wins, as on the Mac: when one starts during a reading its form goes aw
 ends the reading form comes back where it was, still paused (the app pauses it). The dictation
 form sits on the edge pick_form and dictation_spot name: the docked player's, else the idle
 form's own saved spot, else the bottom centre.
+
+A meeting comes after both (pick_form): while a dictation or a reading form shows during a
+recording, that form carries a small red dot at its leading end (above it upright, left of it
+lying flat, top left on the card: where the meeting capsule's own dot is), and when it goes the
+meeting form comes back. The meeting forms live where the squiggle does, drag and dock as it
+does and save the same spot; they never auto-hide unless `meeting_auto_hide` ([meeting]
+hide_indicator) says they tuck away exactly as the squiggle does.
 
 Coordinates: the rules in layout/pill.py work in Mac-style rectangles (y up from the bottom of the
 primary screen). So does this file, almost line for line with the Mac's: frames go through
@@ -47,7 +61,7 @@ import weakref
 from collections.abc import Callable
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QRegion, QTransform
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QMenu, QWidget
 
 from .. import host
@@ -83,6 +97,19 @@ from .layout.pill import (
     HOVER_SECS,
     LINGER_SECS,
     MARGIN,
+    MEET_ACROSS,
+    MEET_BADGE_GAP,
+    MEET_DOT,
+    MEET_H,
+    MEET_MARK,
+    MEET_RING_STROKE,
+    MEET_STOP_ICON,
+    MEET_TEXT_SIZE,
+    MEET_WAVE_AT,
+    MEETING_BUSY,
+    MEETING_FORMS,
+    MEETING_MENU_TIP,
+    MEETING_STOP_TIP,
     MENU_DISC,
     MENU_MIC_H,
     MENU_MIC_W,
@@ -91,6 +118,8 @@ from .layout.pill import (
     PILL_H,
     PILL_W,
     PLAY,
+    PULSE_LOW,
+    PULSE_SECS,
     SCRUB_H,
     SKIP,
     SLIDE_SECS,
@@ -101,6 +130,8 @@ from .layout.pill import (
     along_centre,
     along_fraction,
     anchor_of,
+    auto_hides,
+    clock,
     dictation_spot,
     docked_frame,
     edge_coord,
@@ -109,16 +140,21 @@ from .layout.pill import (
     is_flat,
     lay,
     may_wave,
+    meeting_badge,
+    meeting_open_parts,
+    meeting_start_scale,
     near_frame,
     nearest_edge,
     oriented,
+    percent,
     pick_form,
     pill_len,
     pill_main_len,
     snap_edge,
+    steady,
     tuck_due,
 )
-from .layout.wave import BAR_H, CAPSULE_H, CAPSULE_INSET, CAPSULE_W, SLIVER_H, SLIVER_W, WAVE_H, WAVE_W
+from .layout.wave import BAR_H, CAPSULE_H, CAPSULE_INSET, CAPSULE_W, FPS, SLIVER_H, SLIVER_W, WAVE_H, WAVE_W
 from .mainthread import is_main_thread, on_main
 from .motion import PacedAnimation
 from .panel import FloatingPanel
@@ -131,7 +167,11 @@ log = logging.getLogger("lyssna.ui.player")
 
 CHEVRONS = {"left": "chevron.right", "right": "chevron.left", "bottom": "chevron.up"}
 ARROWS = {"left": "left", "right": "right", "bottom": "down"}  # arrow.<x>.to.line.compact
-MENU_ITEMS = (("dictate", MENU_MIC_H, MENU_MIC_W), ("read", MENU_DISC, MENU_DISC), ("history", MENU_DISC, MENU_DISC))
+MENU_ITEMS = (("dictate", MENU_MIC_H, MENU_MIC_W), ("read", MENU_DISC, MENU_DISC), ("meeting", MENU_DISC, MENU_DISC),
+              ("history", MENU_DISC, MENU_DISC))
+IDLE_FORMS = ("rest", "menu")
+RESTING = IDLE_FORMS + MEETING_FORMS  # the forms that live where the squiggle does
+MEETING_ICON = "record.circle"  # the menu's record-a-meeting disc
 MENU_DROP = 4  # the speed and voice menus open this far below their button (the Mac's popUpMenu origin)
 
 
@@ -422,6 +462,219 @@ class DictateHost(QWidget):
         return rounded(self.shadow_rect, CAP_W / 2)
 
 
+def red() -> QColor:
+    """The recording red, the one the meeting's dot is everywhere (the system's red)."""
+    return theme.system_color("red")
+
+
+def breath(t: float) -> float:
+    """The red dot's opacity `t` seconds into its breath: full, down to PULSE_LOW and back over
+    PULSE_SECS, on a cosine."""
+    return PULSE_LOW + (1.0 - PULSE_LOW) * (0.5 + 0.5 * math.cos(2 * math.pi * (t / PULSE_SECS % 1.0)))
+
+
+def text_w(text: str, font) -> float:
+    """A label's width as it is drawn (the digits font is not one of theme's measured styles)."""
+    return float(math.ceil(QFontMetricsF(font).horizontalAdvance(text)))
+
+
+class RecMark(QWidget):
+    """The meeting's mark in a MEET_MARK box: the red dot while it records (`level` is its
+    opacity, moved by the breath), the progress ring while the transcript is written."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.mode = "recording"
+        self.level = 1.0
+        self.progress = 0.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.resize(round(MEET_MARK), round(MEET_MARK))
+
+    def set_state(self, mode: str, progress: float = 0.0) -> None:
+        progress = max(0.0, min(1.0, float(progress)))
+        if (mode, progress) != (self.mode, self.progress):
+            self.mode, self.progress = mode, progress
+            self.update()
+
+    def set_level(self, level: float) -> None:
+        level = max(0.0, min(1.0, float(level)))
+        if abs(level - self.level) > 1e-3:
+            self.level = level
+            self.update()
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        c = QRectF(self.rect()).center()
+        if self.mode == "recording":
+            color = red()
+            color.setAlphaF(color.alphaF() * self.level)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(c, MEET_DOT / 2, MEET_DOT / 2)
+        else:
+            r = (MEET_MARK - MEET_RING_STROKE) / 2
+            box = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(theme.content(0.2), MEET_RING_STROKE))
+            p.drawEllipse(box)
+            if self.progress > 0.0:
+                pen = QPen(theme.content(), MEET_RING_STROKE)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawArc(box, 90 * 16, -round(self.progress * 360 * 16))  # from the top, clockwise
+        p.end()
+
+
+class MeetingCapsule(QWidget):
+    """The meeting form at rest: a strip MEET_ACROSS deep, flush with the screen edge, holding the
+    capsule (`body`) CAPSULE_INSET in from it with the mark at its leading end and the wave meter
+    after it. One frame timer moves the wave and the dot's breath, only while it is on screen
+    and started. `slide` pushes the capsule out past the edge (auto-hide); the strip clips it, so
+    it never shows past the screen edge."""
+
+    def __init__(self, parent: QWidget, flat: bool, level_fn: Callable[[], float]):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.flat = flat
+        self.edge = "bottom" if flat else "left"
+        self.state = "recording"
+        self.slide = 0.0
+        self.running = False
+        self.on_enter: Callable[[], None] | None = None
+        self._t0 = time.monotonic()
+        self.resize(*(round(v) for v in oriented(MEET_H, MEET_ACROSS, self.edge)))
+        self.body = Surface(self, CAP_W / 2)
+        self.body.resize(*(round(v) for v in oriented(MEET_H, CAP_W, self.edge)))
+        self.mark = RecMark(self.body)
+        a = CAP_W / 2 - MEET_MARK / 2
+        self.mark.move(round(a), round(a))  # concentric with the leading round end (top, or left)
+        self.wave = WaveView(self.body, horizontal=flat)
+        self.wave.level_fn = level_fn
+        across = (CAP_W - WAVE_W) / 2
+        self.wave.move(*(round(v) for v in ((MEET_WAVE_AT, across) if flat else (across, MEET_WAVE_AT))))
+        self._timer = QTimer(self)
+        self._timer.setInterval(round(1000 / FPS))
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self.tick)
+        self._lay()
+
+    def set_edge(self, edge: str) -> None:
+        self.edge = edge
+        self._lay()
+
+    def set_state(self, state: str, progress: float = 0.0) -> None:
+        """recording (the dot and the moving wave) or processing (the ring and the breathing wave)."""
+        self.state = "processing" if state == "processing" else "recording"
+        self.mark.set_state(self.state, progress)
+        self.wave.set_mode("working" if self.state == "processing" else "recording")
+        if self.state != "recording" or theme.reduce_motion():
+            self.mark.set_level(1.0)
+
+    def set_slide(self, points: float) -> None:
+        self.slide = max(0.0, min(MEET_ACROSS, float(points)))
+        self._lay()
+
+    def _lay(self) -> None:
+        """The capsule CAPSULE_INSET in from the edge side of the strip, pushed out by `slide`."""
+        d = self.slide
+        if self.edge == "bottom":
+            self.body.move(0, round(d))
+        elif self.edge == "left":
+            self.body.move(round(CAPSULE_INSET - d), 0)
+        else:
+            self.body.move(round(d), 0)
+
+    def start(self) -> None:
+        self.running = True
+        self._t0 = time.monotonic()
+        self.wave.reset()
+        self.wave._last = self._t0
+        if self.isVisible() and not self._timer.isActive():
+            self._timer.start()
+
+    def stop(self) -> None:
+        self.running = False
+        self._timer.stop()
+
+    def animating(self) -> bool:
+        return self._timer.isActive()
+
+    def tick(self, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        self.wave.tick(now)
+        if self.state == "recording" and not theme.reduce_motion():
+            self.mark.set_level(breath(now - self._t0))
+
+    def showEvent(self, ev) -> None:
+        if self.running and not self._timer.isActive():
+            self.wave._last = time.monotonic()
+            self._timer.start()
+        super().showEvent(ev)
+
+    def hideEvent(self, ev) -> None:
+        self._timer.stop()  # it moves only on screen
+        super().hideEvent(ev)
+
+    def enterEvent(self, ev) -> None:
+        if self.on_enter is not None:
+            self.on_enter()
+        super().enterEvent(ev)
+
+    def shadow_path(self) -> QPainterPath:
+        """The capsule's, clipped to the strip: a capsule sliding out casts no shadow past the edge."""
+        clip = QPainterPath()
+        clip.addRect(QRectF(self.rect()))
+        return rounded(QRectF(self.body.geometry()), CAP_W / 2).intersected(clip)
+
+
+class MeetingOpen(Shapes):
+    """The meeting capsule hovered, for one orientation: lying flat (the bottom edge, and the
+    sideways style on a side edge) or upright. The mark, the time (or the percentage) in the
+    digits font, and the stop disc while it records. lay() sizes it for what it shows."""
+
+    def __init__(self, parent: QWidget, upright: bool, stop: Callable[[], None]):
+        super().__init__(parent)
+        self.upright = upright
+        self.capsule = Surface(self, CAP_W / 2)
+        self.shapes.append((self.capsule, CAP_W / 2))
+        self.mark = RecMark(self.capsule)
+        self.time = Text(self.capsule, "", Qt.AlignmentFlag.AlignLeft, size=MEET_TEXT_SIZE, color=theme.content)
+        self.stop = IconButton("stop.fill", self.capsule, diameter=FINISH_D, hit=CAP_W, fill=theme.content,
+                               glow=theme.white_glow, icon_size=MEET_STOP_ICON, icon_color=theme.surface, weight="bold",
+                               clicked=stop)
+        self.stop_disc = QWidget(self.stop)  # the disc's own rect: the tip sits beside it
+        self.stop_disc.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        r = self.stop.shape_rect()
+        self.stop_disc.setGeometry(round(r.x()), round(r.y()), round(r.width()), round(r.height()))
+        self.shown = ("", "")
+
+    def lay(self, state: str, text: str) -> tuple[float, float]:
+        """Lay it out for `state` (recording or processing) showing `text`; its size (w, h)."""
+        recording = state == "recording"
+        self.mark.set_state("recording" if recording else "processing", self.mark.progress)
+        self.time.set_text(text)
+        # Sized for the text with its digits as zeros (they are tabular): the capsule keeps its
+        # length while the seconds count and grows only when the time gains a digit.
+        parts = meeting_open_parts(text_w(steady(text, ""), self.time.font_), recording, self.upright)
+        w, h = parts["size"]
+        self.resize(round(w), round(h))
+        self.capsule.setGeometry(0, 0, round(w), round(h))
+        self.capsule.radius = min(w, h) / 2
+        self.shapes[0] = (self.capsule, min(w, h) / 2)
+        _place(self.mark, parts["mark"], h)
+        x, y, tw, th = parts["text"]
+        _place(self.time, ((x - TEXT_INSET, y), (tw + 2 * TEXT_INSET, th)), h)
+        self.time.align = Qt.AlignmentFlag.AlignHCenter if self.upright else Qt.AlignmentFlag.AlignLeft
+        self.stop.setVisible(recording)
+        if recording:
+            sx, sy, sd, _ = parts["stop"]
+            hit = float(self.stop.width())
+            _place(self.stop, ((sx - (hit - sd) / 2, sy - (hit - sd) / 2), (hit, hit)), h)
+        self.shown = (state, text)
+        return w, h
+
+
 class DropZone(FloatingPanel):
     """Faint content-coloured pill shown on a side edge while a drag hovers near it."""
 
@@ -447,8 +700,8 @@ class FlatDropZone(DropZone):
 
 # The widgets that exist once per orientation; _orient points these attributes at one set.
 ORIENTED = ("pill", "pill_host", "dock_scrub", "chevron", "sliver", "rest", "menu", "menu_host", "menu_dictate",
-            "menu_read", "menu_history", "menu_hovers", "dictate_host", "dictate_capsule", "wave", "cancel_btn",
-            "cancel_disc", "finish_btn", "finish_disc")
+            "menu_read", "menu_meeting", "menu_history", "menu_hovers", "dictate_host", "dictate_capsule", "wave",
+            "cancel_btn", "cancel_disc", "finish_btn", "finish_disc", "meeting", "meeting_open", "meeting_open_host")
 
 
 class MiniPlayer(FloatingPanel):
@@ -513,6 +766,19 @@ class MiniPlayer(FloatingPanel):
         self._slide_anim: QVariantAnimation | None = None
         self._was_inside = False                      # the cursor was on the squiggle at the last auto-hide tick
         self._wave_timer: QTimer | None = None        # the countdown to the next ripple, while the rest form is up
+
+        # Meetings
+        self.meeting_state = "idle"                   # the meeting the window shows: idle | recording | processing | done | failed
+        self.meeting_auto_hide = False                # [meeting] hide_indicator: the meeting forms tuck away like the squiggle
+        self.meeting_open_style = "sideways"          # how the hovered capsule opens on a side edge (MEET_OPEN_STYLES)
+        self.meeting_key = ""                         # the meeting hotkey, as shown in the tips
+        self._meeting = None                          # the newest MeetingStatus on the GUI thread
+        self._meeting_level = 0.0                     # its sound level; the wave's timer reads it
+        self._mlock = threading.Lock()
+        self._mqueued = None                          # newest status handed to the GUI thread
+        self._mkey = None                             # what of it shows: (state, second, percent, meeting id)
+        self._mpending = False
+        self._meeting_open_dims = (MEET_H, MEET_ACROSS)  # the open meeting form's (along, across)
 
         super().__init__()  # builds the card into self.content
         self.card = self.content
@@ -618,7 +884,18 @@ class MiniPlayer(FloatingPanel):
         self.dictate_host = DictateHost(self.panel)
         self.dictate_host.resize(*(round(v) for v in oriented(FREE_H, CAP_W, edge)))
         self.build_dictate(self.dictate_host, flat)
-        for view in (self.pill_host, self.sliver, self.rest, self.menu_host, self.dictate_host):
+        self.meeting = MeetingCapsule(self.panel, flat, lambda: self._meeting_level)
+        if not self.watch_enter(self.meeting, self.mouse_entered):
+            self.meeting.on_enter = self.mouse_entered
+        self.meeting_open = MeetingOpen(self.panel, upright=not flat, stop=self._meeting_stop)
+        stop = self.meeting_open.stop
+        stop.on_hover = lambda on, disc=self.meeting_open.stop_disc: self._hover_tip(on, disc, MEETING_STOP_TIP,
+                                                                                    lambda: self.meeting_key)
+        self.meeting_open.lay("recording", "0:00")
+        self.meeting_open_host = ScaleHost(self.panel, self.meeting_open)
+        self.meeting_open_host.resize(self.meeting_open.size())
+        for view in (self.pill_host, self.sliver, self.rest, self.menu_host, self.dictate_host, self.meeting,
+                     self.meeting_open_host):
             view.hide()
         return {name: getattr(self, name) for name in ORIENTED}
 
@@ -690,8 +967,9 @@ class MiniPlayer(FloatingPanel):
 
     def build_menu(self, content: Shapes, flat: bool) -> None:
         """Idle, hovered: what grows out of the resting squiggle. Upright, bottom to top; flat,
-        left to right: a dictate capsule, a read-selection disc and a history disc, centred on one
-        axis, in one transparent container (scaled as a unit, like the docked reading pill).
+        left to right: a dictate capsule, then a read-selection, a record-a-meeting and a history
+        disc, centred on one axis, in one transparent container (scaled as a unit, like the docked
+        reading pill).
         _layout_menu shows only the items whose feature is on and sizes the container to them."""
         self.menu_hovers = []
 
@@ -709,6 +987,8 @@ class MiniPlayer(FloatingPanel):
                                  lambda: self.key_name, CapsuleButton)
         self.menu_read = item(MENU_DISC, MENU_DISC, "play.fill", 10.0, theme.content_dim, self._menu_read,
                               "Read selection", lambda: self.read_key)
+        self.menu_meeting = item(MENU_DISC, MENU_DISC, MEETING_ICON, 11.0, theme.content_dim, self._menu_meeting,
+                                 MEETING_MENU_TIP, lambda: self.meeting_key)
         self.menu_history = item(MENU_DISC, MENU_DISC, "clock.arrow.circlepath", 11.0, theme.content_dim,
                                  self._menu_history, "History", lambda: "")
         self._layout_menu_kit(content, flat)
@@ -763,6 +1043,8 @@ class MiniPlayer(FloatingPanel):
         for btn, along in ((kit["cancel_btn"], cancel_at), (kit["finish_btn"], finish_at)):
             _place(btn, lay(along, BUTTON_HIT, 0, T, length, flat, flip=True), inner_h)
             btn.set_alpha(alpha)
+        if self.meeting_state == "recording":
+            self.panel.update()  # the red dot follows the capsule's end as it grows
 
     def _settle_dictate(self, kit: dict) -> None:
         """The growth ended: the shadow takes the capsule's new size."""
@@ -778,7 +1060,7 @@ class MiniPlayer(FloatingPanel):
         w, h = oriented(total, MENU_W, "bottom" if flat else "left")
         content.resize(round(w), round(h))
         content_h = MENU_W if flat else total
-        widgets = {"dictate": content.shapes[0][0], "read": content.shapes[1][0], "history": content.shapes[2][0]}
+        widgets = {name: w for (name, _, _), (w, _) in zip(MENU_ITEMS, content.shapes, strict=True)}
         c = MENU_W / 2
         a = 0.0
         for name, length, thick in MENU_ITEMS:
@@ -810,7 +1092,7 @@ class MiniPlayer(FloatingPanel):
             for w in self.panel.findChildren(QWidget):
                 w.update()
             for kit in self._kits.values():
-                for host in (kit["pill_host"], kit["menu_host"]):
+                for host in (kit["pill_host"], kit["menu_host"], kit["meeting_open_host"]):
                     if host.scale < 0.999:
                         host._picture = None
                         host.set_scale(host.scale)
@@ -848,6 +1130,14 @@ class MiniPlayer(FloatingPanel):
     def _menu_history(self) -> None:
         self._close_menu_now()
         self._fire("history")
+
+    def _menu_meeting(self) -> None:
+        self._close_menu_now()
+        self._fire("meeting_start")
+
+    def _meeting_stop(self) -> None:
+        self._hide_tip()
+        self._fire("meeting_stop")
 
     def _dictate_cancel(self) -> None:
         self._hide_tip()
@@ -936,9 +1226,12 @@ class MiniPlayer(FloatingPanel):
         if (self.dock and self.form == "sliver" and not self._moving
                 and self._status is not None and self.visible()):
             self._open_pill()
-        elif (self.form == "rest" and not self._moving and self._status is None
+        elif (self.form in ("rest", "meeting") and not self._moving and self._status is None
               and self.dictation_state not in DICTATING and self.visible() and not self._tucked):
-            self._open_menu()
+            if self.form == "rest":
+                self._open_menu()
+            else:
+                self._open_meeting()
 
     def _mouse_inside(self, margin: float = 6.0) -> bool:
         """Is the cursor on the open form's window, or within `margin` of it, or between it and
@@ -946,7 +1239,7 @@ class MiniPlayer(FloatingPanel):
         window's frame only, so a cursor pressed against the edge closed the pill, the sliver
         came back under it and opened it again, a few times a second."""
         edge = self.form_edge()
-        coord = (self._rest_anchor if self.form in ("rest", "menu") else self._anchor)[0]
+        coord = (self._rest_anchor if self.form in RESTING else self._anchor)[0]
         return hover_inside(*self._cursor(), self.frame_mac(), margin, edge, coord)
 
     def _cursor_on_form(self) -> bool:
@@ -967,10 +1260,11 @@ class MiniPlayer(FloatingPanel):
         self._watch = timer
 
     def _hover_tick(self) -> None:
-        if self.form not in ("pill", "menu") or self._moving:
+        if self.form not in ("pill", "menu", "meeting_open") or self._moving:
             self._outside_since = None
             return
-        for hv in (self.hovers if self.form == "pill" else self.menu_hovers):
+        hovers = {"pill": self.hovers, "menu": self.menu_hovers}.get(self.form) or [self._meeting_open_kit()["meeting_open"].stop]
+        for hv in hovers:
             hv.sync()
         if self._mouse_inside():
             self._outside_since = None
@@ -982,6 +1276,8 @@ class MiniPlayer(FloatingPanel):
             self._stop_watch()
             if self.form == "menu":
                 self._close_menu()
+            elif self.form == "meeting_open":
+                self._close_meeting()
             else:
                 self._close_pill()
 
@@ -997,7 +1293,7 @@ class MiniPlayer(FloatingPanel):
         name = name or self.form
         if name in ("sliver", "pill"):
             return self.dock
-        if name in ("rest", "menu", "dictate"):
+        if name in RESTING or name == "dictate":
             return self._edge
         return ""
 
@@ -1007,22 +1303,31 @@ class MiniPlayer(FloatingPanel):
         if name != "dictate":
             for kit in self._kits.values():
                 kit["wave"].stop()
+        if name not in MEETING_FORMS:
+            for kit in self._kits.values():
+                kit["meeting"].stop()
         if name != "menu":
             for kit in self._kits.values():
                 for hv in kit["menu_hovers"]:
                     hv.set_hover(False, animate=False)
+        if name != "meeting_open":
+            for kit in self._kits.values():
+                kit["meeting_open"].stop.set_hover(False, animate=False)
         edge = self.form_edge(name)
         if edge:
             self._orient(is_flat(edge))
         views = {"card": self.card, "pill": self.pill_host, "sliver": self.sliver, "rest": self.rest, "menu": self.menu_host,
-                 "dictate": self.dictate_host}
+                 "dictate": self.dictate_host, "meeting": self.meeting,
+                 "meeting_open": self._meeting_open_kit()["meeting_open_host"]}
         self._hide_tip()
+        if self.alpha() != 1.0:
+            self.set_alpha(1.0)  # a meeting capsule caught mid-slide fades the window
         self._tucked = False  # a new form is a shown form; only _tuck hides the rest form
         self._slide_token = None  # and a slide still running belongs to the old one
         if self._slide_anim is not None:
             self._slide_anim.stop()
             self._slide_anim = None
-        if name not in ("rest", "menu"):
+        if name not in RESTING:
             self._stop_auto_watch()  # a reading or a dictation owns the window: nothing to auto-hide
         if name == "rest":
             self._start_wave_timer()  # (re)shown: the countdown starts over
@@ -1079,6 +1384,52 @@ class MiniPlayer(FloatingPanel):
             self._cancel_anim()
             self.show_idle(linger=False)
 
+    def _meeting_open_kit(self) -> dict:
+        """The widget set the open meeting form comes from: the flat one on the bottom edge, and
+        on a side edge too when it opens sideways."""
+        return self._kits[is_flat(self._edge) or self.meeting_open_style == "sideways"]
+
+    def _lay_meeting_open(self) -> tuple[float, float]:
+        """Lay out the open meeting form for the meeting now; its (length along the edge, depth
+        across it)."""
+        st = self._meeting
+        recording = st is None or st.state == "recording"
+        text = clock(st.seconds if st else 0.0) if recording else percent(st.progress)
+        kit = self._meeting_open_kit()
+        form = kit["meeting_open"]
+        form.mark.set_state("recording" if recording else "processing", st.progress if st else 0.0)
+        w, h = form.lay("recording" if recording else "processing", text)
+        kit["meeting_open_host"].resize(form.size())
+        return (w, h) if is_flat(self._edge) else (h, w)
+
+    def _meeting_start(self) -> float:
+        """The scale the open meeting form grows from (layout.pill.meeting_start_scale)."""
+        return meeting_start_scale(*self._meeting_open_dims)
+
+    def _open_meeting(self) -> None:
+        """The meeting capsule grows into its open form, as the sliver grows into the pill."""
+        self._meeting_open_dims = self._lay_meeting_open()
+        self._show_form("meeting_open")
+        self.set_frame_mac(docked_frame(self._edge, *self._rest_anchor, *self._meeting_open_dims, DOCK_GAP))
+        self._set_scale(self._meeting_start(), animate=False)
+        self.order_front()
+        self._set_scale(1.0, animate=True)
+        self._watch_hover()
+
+    def _close_meeting(self) -> None:
+        if self.form != "meeting_open" or self._moving:
+            return
+        self._set_scale(self._meeting_start(), animate=True, done=lambda: self.show_idle(linger=False))
+
+    def _refresh_meeting_open(self) -> None:
+        """The open form shows the newest time (or percentage); it keeps its place on the edge and
+        is re-framed only when its size changed (the time gained a digit, the stop disc went)."""
+        dims = self._lay_meeting_open()
+        if dims != self._meeting_open_dims:
+            self._meeting_open_dims = dims
+            if not self._moving:
+                self.set_frame_mac(docked_frame(self._edge, *self._rest_anchor, *dims, DOCK_GAP))
+
     def _show_sliver(self, show: bool = True) -> None:
         if show and self.form == "pill" and self._moving:
             return  # mid-drag the pill stays open; resetting the form while hiding is fine
@@ -1116,6 +1467,9 @@ class MiniPlayer(FloatingPanel):
         form is up, else the docked reading pill."""
         if self.form == "menu":
             host, host.edge = self.menu_host, self._edge
+        elif self.form == "meeting_open":
+            host = self._meeting_open_kit()["meeting_open_host"]
+            host.edge = self._edge
         else:
             host, host.edge = self.pill_host, self.dock or "left"
         return host
@@ -1173,14 +1527,14 @@ class MiniPlayer(FloatingPanel):
     def drag_began(self) -> None:
         log.debug("drag_began form=%s dock=%s scale=%.2f", self.form, self.dock, self._scale)
         self._moving = True
-        if self.form in ("rest", "menu"):
+        if self.form in RESTING:
             self.rest.stop_wave()
             if self._tucked:  # caught mid slide-out: it is in the hand now, fully in
                 self._tucked = False
                 self._slide_rest(True, animate=False)
             self._hide_tip()
             self._cancel_anim()
-            if self.form == "menu" and self._scale != 1.0:
+            if self.form in ("menu", "meeting_open") and self._scale != 1.0:
                 self._set_scale(1.0, animate=False)
             return
         self._cancel_anim()
@@ -1195,7 +1549,7 @@ class MiniPlayer(FloatingPanel):
         self.drag_ended_mac(*coords.to_mac_point(x, y, coords.primary_height()))
 
     def drag_moved_mac(self, mx: float, my: float) -> None:
-        if self.form in ("rest", "menu"):
+        if self.form in RESTING:
             self._hint_rest(mx, my)  # it follows the mouse; on release it snaps to the nearer edge
             return
         if not self.dock:
@@ -1226,7 +1580,7 @@ class MiniPlayer(FloatingPanel):
     def drag_ended_mac(self, mx: float, my: float) -> None:
         log.debug("drag_ended at (%.0f, %.0f) form=%s dock=%s", mx, my, self.form, self.dock)
         self._moving = False
-        if self.form in ("rest", "menu"):
+        if self.form in RESTING:
             self._hide_zones()
             self._drop_rest(mx, my)
             return
@@ -1253,6 +1607,8 @@ class MiniPlayer(FloatingPanel):
     def clicked(self) -> None:
         if self.form == "rest":
             self._open_menu()  # a click on the squiggle opens the menu too (hover usually has)
+        elif self.form == "meeting":
+            self._open_meeting()
         elif self.dock:
             self.expand()
 
@@ -1416,9 +1772,9 @@ class MiniPlayer(FloatingPanel):
             self._clear_drag()
         if self.dictation_state in DICTATING:
             return  # the dictation owns the window; the reading form comes back when it ends
-        if st.session != self._session or not self.visible() or self.form in ("rest", "menu"):
+        if st.session != self._session or not self.visible() or self.form in RESTING:
             self._session = st.session
-            if self.form in ("rest", "menu") and self._moving:
+            if self.form in RESTING and self._moving:
                 self._clear_drag()  # a reading took over mid-drag of the idle pill
             if not self._moving:
                 self.place()
@@ -1434,22 +1790,28 @@ class MiniPlayer(FloatingPanel):
     # -- idle ---------------------------------------------------------------------------
 
     def show_idle(self, linger: bool = True) -> None:
-        """Nothing playing: the resting squiggle on its edge, or nothing. With auto-hide it slides in
+        """Nothing playing: the resting squiggle on its edge, or the meeting capsule while a meeting
+        records or its transcript is written, or nothing. With auto-hide (auto_hides) it slides in
         (unless it is out already) and the watch takes over; `linger` keeps it out for LINGER_SECS,
-        for every caller but the cursor closing the menu."""
+        for every caller but the cursor closing the menu or the open meeting form."""
         form = pick_form("idle" if self._status is None else "playing", self.dictation_state, bool(self.dock),
-                         self.idle_pill)
-        if form != "rest":
+                         self.idle_pill, self.meeting_state)
+        if form not in ("rest", "meeting"):
             self._stop_auto_watch()
             self._stop_wave_timer()
-            if self.form in ("rest", "menu"):
+            if self.form in RESTING:
                 self._cancel_anim()
                 self.hide()
             return
-        out = self.form in ("rest", "menu") and not self._tucked  # on screen already: no second slide
+        family = MEETING_FORMS if form == "meeting" else IDLE_FORMS
+        out = self.form in family and not self._tucked  # on screen already: no second slide
         edge, fy = dictation_spot(self.layout, self.dictation_layout)
-        self._place_rest(_vf(_screen_under_mouse()), edge, fy)
-        if not self.auto_hide:
+        vf = _vf(_screen_under_mouse())
+        if form == "meeting":
+            self._place_meeting(vf, edge, fy)
+        else:
+            self._place_rest(vf, edge, fy)
+        if not self._hides():
             self._stop_auto_watch()
             self.order_front()
             return
@@ -1472,13 +1834,37 @@ class MiniPlayer(FloatingPanel):
         self._rest_anchor = anchor_of(frame, edge)
         self._slide_rest(True, animate=False)  # fully in; show_idle and _reveal slide it from there
 
+    def _place_meeting(self, vf, edge: str, frac: float) -> None:
+        """The meeting capsule at the squiggle's spot, flush with the edge like it."""
+        self._edge = edge
+        self._show_form("meeting")
+        frame = self._resting_frame(vf, edge, frac)
+        self.set_frame_mac(frame)
+        st = self._meeting
+        self.meeting.set_edge(edge)
+        self.meeting.set_state(st.state if st else "recording", st.progress if st else 0.0)
+        if not self.meeting.running:
+            self.meeting.start()
+        self._rest_anchor = anchor_of(frame, edge)
+        self._slide_rest(True, animate=False)
+
+    def _resting_frame(self, vf, edge: str, frac: float, form: str | None = None):
+        """The frame of the closed form that lives at the squiggle's spot: the squiggle's, or the
+        meeting capsule's while the meeting forms show."""
+        if (form or self.form) in MEETING_FORMS:
+            return edge_frame(vf, edge, frac, MEET_H, MEET_ACROSS, inset=0.0)
+        return edge_frame(vf, edge, frac, SLIVER_H, SLIVER_W, inset=0.0)
+
+    def _hides(self) -> bool:
+        """Does auto-hide apply to the form showing (layout.pill.auto_hides)?"""
+        return auto_hides(self.form, self.auto_hide, self.idle_pill, self.meeting_auto_hide)
     def set_auto_hide(self, on: bool) -> None:
         """Switch auto-hide live. Switched on, the squiggle lingers before it first slides away, so
         the change is visible; switched off, it simply stays out."""
         self.auto_hide = bool(on)
-        if not on:
+        if not on and self.form not in MEETING_FORMS:
             self._stop_auto_watch()
-        if self.form in ("rest", "menu") or (self._status is None and self.dictation_state not in DICTATING):
+        if self.form in RESTING or (self._status is None and self.dictation_state not in DICTATING):
             self.show_idle()
 
     def set_wave(self, on: bool) -> None:
@@ -1491,7 +1877,7 @@ class MiniPlayer(FloatingPanel):
 
     def set_idle_pill(self, on: bool) -> None:
         self.idle_pill = bool(on)
-        if self.form in ("rest", "menu") or (on and self._status is None and self.dictation_state not in DICTATING):
+        if self.form in RESTING or (on and self._status is None and self.dictation_state not in DICTATING):
             self.show_idle()
 
     # -- auto-hide -------------------------------------------------------------------
@@ -1523,8 +1909,8 @@ class MiniPlayer(FloatingPanel):
     def _auto_tick(self) -> None:
         """Hidden: slide in when the cursor comes near the spot on the screen it is on. Shown: slide
         out once tuck_due says so; never while the menu is open or during a drag."""
-        if (not self.auto_hide or not self.idle_pill or self._status is not None
-                or self.dictation_state in DICTATING or self.form not in ("rest", "menu")):
+        if (not self._hides() or self._status is not None or self.dictation_state in DICTATING
+                or self.form not in RESTING):
             return
         px, py = self._cursor()
         if self._tucked:
@@ -1533,10 +1919,10 @@ class MiniPlayer(FloatingPanel):
                 return
             edge, fy = dictation_spot(self.layout, self.dictation_layout)
             vf = _vf(_screen_at(px, py))
-            if near_frame(px, py, edge_frame(vf, edge, fy, SLIVER_H, SLIVER_W, inset=0.0)):
+            if near_frame(px, py, self._resting_frame(vf, edge, fy)):
                 self._reveal(vf, edge, fy)
             return
-        if self.form != "rest" or self._moving:
+        if self.form not in ("rest", "meeting") or self._moving:
             self._away_since = None
             self._was_inside = True  # leaving the menu or a drop: not an arrival on the squiggle
             return
@@ -1547,16 +1933,23 @@ class MiniPlayer(FloatingPanel):
         if due:
             self._tuck()
         elif arrived and not self._button_down():
-            # Slid in under the cursor: no enter event may come, so the arrival opens the menu here.
-            self._open_menu()
+            # Slid in under the cursor: no enter event may come, so the arrival opens it here.
+            if self.form == "rest":
+                self._open_menu()
+            else:
+                self._open_meeting()
 
     def _reveal(self, vf, edge: str, frac: float) -> None:
-        """The cursor came near: slide the squiggle in. Caught mid slide-out at the same spot it
-        turns around from where it is; anywhere else it is placed afresh."""
-        target = edge_frame(vf, edge, frac, SLIVER_H, SLIVER_W, inset=0.0)
+        """The cursor came near: slide the squiggle (or the meeting capsule) in. Caught mid
+        slide-out at the same spot it turns around from where it is; anywhere else it is placed
+        afresh."""
+        target = self._resting_frame(vf, edge, frac)
         here = _same_frame(self.frame_mac(), target)
-        if not (here and self.visible() and self.form == "rest"):
-            self._place_rest(vf, edge, frac)
+        if not (here and self.visible() and self.form in ("rest", "meeting")):
+            if self.form in MEETING_FORMS:
+                self._place_meeting(vf, edge, frac)
+            else:
+                self._place_rest(vf, edge, frac)
             self._slide_rest(False, animate=False)
             self.order_front()
         self._tucked = False
@@ -1573,35 +1966,44 @@ class MiniPlayer(FloatingPanel):
         self._slide_rest(False, animate=True, done=self._tucked_away)
 
     def _tucked_away(self) -> None:
-        if self._tucked and self.form == "rest":
+        if self._tucked and self.form in ("rest", "meeting"):
             self.hide()
 
     def _slide_rest(self, inward: bool, animate: bool, done: Callable[[], None] | None = None) -> None:
-        """Slide the resting squiggle in from (or out past) its screen edge, fading as it goes. It
-        moves inside the window, which stays put and clips it at the edge, so it never shows on a
-        display beside this one."""
-        rest = self.rest
-        target = 0.0 if inward else SLIVER_W
+        """Slide the resting squiggle (or the meeting capsule) in from, or out past, its screen
+        edge, fading as it goes. It moves inside the window, which stays put and clips it at the
+        edge, so it never shows on a display beside this one. The squiggle fades itself; the
+        capsule, which holds the wave, fades with the window."""
+        meeting = self.form in MEETING_FORMS
+        view = self.meeting if meeting else self.rest
+        depth = MEET_ACROSS if meeting else SLIVER_W
+        target = 0.0 if inward else depth
+
+        def slide(v: float) -> None:
+            view.set_slide(v)
+            if meeting:
+                self._set_alpha(1.0 - v / depth)
+
         if self._slide_anim is not None:
             self._slide_anim.stop()
             self._slide_anim = None
-        if not animate or theme.reduce_motion() or abs(rest.slide - target) < 1e-6:
+        if not animate or theme.reduce_motion() or abs(view.slide - target) < 1e-6:
             self._slide_token = None
-            rest.set_slide(target)
+            slide(target)
             if done:
                 done()
             return
         token = object()
         self._slide_token = token
         anim = PacedAnimation(self.panel)
-        anim.setStartValue(float(rest.slide))
+        anim.setStartValue(float(view.slide))
         anim.setEndValue(float(target))
         anim.setDuration(round(SLIDE_SECS * 1000))
         anim.setEasingCurve(EASE_OUT if inward else EASE_IN)
-        anim.valueChanged.connect(lambda v: rest.set_slide(float(v)))
+        anim.valueChanged.connect(lambda v: slide(float(v)))
 
         def finished() -> None:
-            rest.set_slide(target)
+            slide(target)
             if self._slide_anim is anim:
                 self._slide_anim = None
             if self._slide_token is token:
@@ -1658,7 +2060,7 @@ class MiniPlayer(FloatingPanel):
         screen, vf, edge, fy = self._rest_landing(mx, my)
         zone, other = (self.flat_zone, self.zone) if is_flat(edge) else (self.zone, self.flat_zone)
         other.hide()
-        coord, centre = anchor_of(edge_frame(vf, edge, fy, SLIVER_H, SLIVER_W, inset=0.0), edge)
+        coord, centre = anchor_of(self._resting_frame(vf, edge, fy), edge)
         (x, y), _ = docked_frame(edge, coord, centre,
                                  *((zone.width, zone.height) if is_flat(edge) else (zone.height, zone.width)),
                                  CAPSULE_INSET - 4)
@@ -1666,12 +2068,15 @@ class MiniPlayer(FloatingPanel):
         self.order_front()
 
     def _drop_rest(self, mx: float, my: float) -> None:
-        """The idle pill was dragged: snap it to the nearest edge of the screen it was dropped on
-        (left, right or bottom), at that spot along it, and remember the spot (shared with the
-        docked player)."""
+        """The idle pill (or the meeting capsule) was dragged: snap it to the nearest edge of the
+        screen it was dropped on (left, right or bottom), at that spot along it, and remember the
+        spot (shared with the docked player)."""
         _screen, vf, edge, fy = self._rest_landing(mx, my)
-        self._place_rest(vf, edge, fy)
-        if self.auto_hide:  # a drop is a showing of its own: it lingers where it landed
+        if self.form in MEETING_FORMS:
+            self._place_meeting(vf, edge, fy)
+        else:
+            self._place_rest(vf, edge, fy)
+        if self._hides():  # a drop is a showing of its own: it lingers where it landed
             self._away_since = None
             self._linger_until = self._now() + LINGER_SECS
             self._start_auto_watch()
@@ -1800,6 +2205,90 @@ class MiniPlayer(FloatingPanel):
         self._grow_anim = anim
         anim.start()
 
+    # -- meetings ------------------------------------------------------------------------
+
+    def meeting_update(self, st) -> None:
+        """A MeetingStatus, from any thread, about 10 times a second while recording. The level is
+        only stored (the wave's timer reads it); the GUI thread hears about the rest once per
+        change it can show (the state, the second, the percent), however many arrive meanwhile."""
+        self._meeting_level = float(getattr(st, "level", 0.0))
+        key = (st.state, int(st.seconds), int(max(0.0, min(1.0, st.progress)) * 100), st.meeting_id)
+        with self._mlock:
+            self._mqueued = st
+            if key == self._mkey:
+                return
+            self._mkey = key
+            if self._mpending:
+                return
+            self._mpending = True
+        _post(self._drain_meeting)
+
+    def _drain_meeting(self) -> None:
+        with self._mlock:
+            st = self._mqueued
+            self._mpending = False
+        if st is not None:
+            self._set_meeting(st)
+
+    def _set_meeting(self, st) -> None:
+        """Show a meeting status: its form comes or goes when it starts or ends (pick_form), and
+        the form showing follows the time, the percent and recording turning into processing."""
+        prev, self._meeting = self.meeting_state, st
+        self.meeting_state = st.state
+        for kit in self._kits.values():
+            kit["meeting"].set_state(st.state, st.progress)
+        if st.state == prev:
+            if self.form == "meeting_open":
+                self._refresh_meeting_open()
+            return
+        log.info("pill: meeting %s", st.state)
+        busy, was_busy = st.state in MEETING_BUSY, prev in MEETING_BUSY
+        if busy and not was_busy:
+            if self._status is None and self.dictation_state not in DICTATING and not self._moving:
+                self.show_idle()
+        elif was_busy and not busy:
+            if self.form in MEETING_FORMS and not self._moving:
+                self.show_idle()
+        elif self.form == "meeting_open":
+            self._refresh_meeting_open()  # recording became processing: the stop disc goes
+        self.panel.update()  # the red dot on the other forms comes or goes
+
+    def paint_over(self, p: QPainter) -> None:
+        """The red dot on a dictation or reading form while a meeting records (meeting_badge)."""
+        if not meeting_badge(self.form, self.meeting_state):
+            return
+        at = self._badge_centre()
+        if at is None:
+            return
+        m = self.margin
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(red())
+        p.drawEllipse(QPointF(m + at[0], m + at[1]), MEET_DOT / 2, MEET_DOT / 2)
+
+    def _badge_centre(self) -> tuple[float, float] | None:
+        """Where the red dot goes, in the form's own coordinates (y down): MEET_BADGE_GAP out from
+        the form's leading end (above it upright, left of it lying flat), on its axis, which is
+        where the meeting capsule's own dot is; inside the card, top left, level with its close
+        button. None while the open pill is still growing."""
+        r = MEET_DOT / 2
+        if self.form == "card":
+            return PAD + r, CLOSE_TOP + CLOSE / 2
+        if self.form == "sliver":
+            cx, cy = self.sliver._centre()
+            w, h = (CAPSULE_H, CAPSULE_W) if is_flat(self.dock) else (CAPSULE_W, CAPSULE_H)
+            rect = QRectF(cx - w / 2, cy - h / 2, w, h)
+        elif self.form == "pill":
+            if self.pill_host.scale < 0.999:
+                return None
+            rect = QRectF(self.pill.rect())
+        elif self.form == "dictate":
+            rect = QRectF(self.dictate_capsule.geometry())
+        else:
+            return None
+        if is_flat(self.form_edge()):
+            return rect.left() - MEET_BADGE_GAP - r, rect.center().y()
+        return rect.center().x(), rect.top() - MEET_BADGE_GAP - r
+
     def toast_anchor(self) -> tuple[coords.Rect, str] | None:
         """What a toast sits beside (layout/toast.py toast_origin): the pill's frame (x, y, w, h,
         Mac-style: y up) and the edge it is docked on, while it is on screen on an edge; else None."""
@@ -1814,7 +2303,7 @@ class MiniPlayer(FloatingPanel):
         if not on:
             self._hide_tip()
             return
-        if self._moving or self.form not in ("menu", "dictate") or self.tip is None:
+        if self._moving or self.form not in ("menu", "dictate", "meeting_open") or self.tip is None:
             return
         token = object()
         self._tip_token = token
@@ -1874,9 +2363,9 @@ def _hovered(edge: str):
     return setup
 
 
-def _idle(menu: bool):
+def _idle(menu: bool, edge: str = "bottom"):
     def setup(mp: MiniPlayer) -> None:
-        mp.dictation_layout = {"dock": "bottom", "y": -1.0}
+        mp.dictation_layout = {"dock": edge, "y": -1.0}
         mp.show_idle()
         if menu:
             mp._open_menu()
@@ -1899,6 +2388,53 @@ def _dictating(edge: str, state: str):
         for i in range(1, 13):
             mp.wave.tick(i / 30)
     return setup
+
+
+def _meeting_status(state: str = "recording", seconds: float = 754.0, progress: float = 0.4, level: float = 0.5):
+    from ..meeting.session import MeetingStatus
+
+    return MeetingStatus(state=state, seconds=seconds, progress=progress, level=level, meeting_id="m1", session=1)
+
+
+def _still_meeting(mp: MiniPlayer) -> None:
+    """The meeting capsule's wave a few frames in and its dot at full, held still for the picture."""
+    cap = mp.meeting
+    cap.stop()
+    cap.wave._last = cap.wave._breath_start = 0.0
+    for i in range(1, 13):
+        cap.wave.tick(i / 30)
+    cap.mark.set_level(1.0)
+
+
+def _meeting(edge: str, state: str = "recording", seconds: float = 754.0, progress: float = 0.4):
+    """The meeting capsule on `edge`, at rest."""
+    def setup(mp: MiniPlayer) -> None:
+        mp.dictation_layout = {"dock": edge, "y": -1.0}
+        mp._meeting_level = 0.5
+        mp._set_meeting(_meeting_status(state, seconds, progress))
+        _still_meeting(mp)
+    return setup
+
+
+def _meeting_hovered(edge: str, style: str = "sideways", state: str = "recording", seconds: float = 754.0,
+                     progress: float = 0.4):
+    """The meeting capsule on `edge`, hovered and grown, opening `style` on a side edge."""
+    def setup(mp: MiniPlayer) -> None:
+        mp.meeting_open_style = style
+        _meeting(edge, state, seconds, progress)(mp)
+        mp._open_meeting()
+        mp._cancel_anim()
+        mp._set_scale(1.0, animate=False)
+    return setup
+
+
+def _with_badge(setup: Callable[[MiniPlayer], None]):
+    """A form with the meeting's red dot: a meeting records meanwhile."""
+    def both(mp: MiniPlayer) -> None:
+        mp.meeting_state = "recording"
+        mp._meeting = _meeting_status()
+        setup(mp)
+    return both
 
 
 def _scrubbing(mp: MiniPlayer) -> None:
@@ -1937,4 +2473,27 @@ PREVIEWS = {
     "player.dictate-working": lambda: _preview(_dictating("right", "working")),
     "player.dictate-working-flat": lambda: _preview(_dictating("bottom", "working")),
     "player.drop-zone": _drop_zone,
+    "player.meeting": lambda: _preview(_meeting("right")),
+    "player.meeting-left": lambda: _preview(_meeting("left")),
+    "player.meeting-flat": lambda: _preview(_meeting("bottom")),
+    "player.meeting-processing": lambda: _preview(_meeting("right", "processing")),
+    "player.meeting-processing-flat": lambda: _preview(_meeting("bottom", "processing")),
+    "player.meeting-open": lambda: _preview(_meeting_hovered("right")),
+    "player.meeting-open-hours": lambda: _preview(_meeting_hovered("right", seconds=4354.0)),
+    "player.meeting-open-left": lambda: _preview(_meeting_hovered("left")),
+    "player.meeting-open-left-hours": lambda: _preview(_meeting_hovered("left", seconds=4354.0)),
+    "player.meeting-open-flat": lambda: _preview(_meeting_hovered("bottom")),
+    "player.meeting-open-flat-hours": lambda: _preview(_meeting_hovered("bottom", seconds=4354.0)),
+    "player.meeting-open-upright": lambda: _preview(_meeting_hovered("right", "upright")),
+    "player.meeting-open-upright-hours": lambda: _preview(_meeting_hovered("right", "upright", seconds=4354.0)),
+    "player.meeting-open-upright-left": lambda: _preview(_meeting_hovered("left", "upright")),
+    "player.meeting-open-upright-left-hours": lambda: _preview(_meeting_hovered("left", "upright", seconds=4354.0)),
+    "player.meeting-open-processing": lambda: _preview(_meeting_hovered("right", state="processing")),
+    "player.dictate-meeting": lambda: _preview(_with_badge(_dictating("right", "recording"))),
+    "player.dictate-hands-free-meeting-flat": lambda: _preview(_with_badge(_dictating("bottom", "locked"))),
+    "player.sliver-meeting": lambda: _preview(_with_badge(_docked("right"))),
+    "player.sliver-meeting-flat": lambda: _preview(_with_badge(_docked("bottom", frac=0.65))),
+    "player.pill-meeting": lambda: _preview(_with_badge(_hovered("right"))),
+    "player.card-meeting": lambda: _preview(_with_badge(lambda mp: mp._update(_reading()))),
+    "player.idle-menu-upright": lambda: _preview(_idle(True, "right")),
 }

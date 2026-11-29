@@ -316,6 +316,12 @@ def _record(w: float) -> QPainterPath:
     return _circle(0.0, 0.0, 0.40)
 
 
+def _record_circle(w: float) -> QPainterPath:
+    """A ring with a solid dot in it (record a meeting)."""
+    ring = _circle(0.0, 0.0, 0.43 - w / 2)
+    return _union(_stroke(ring, w), _circle(0.0, 0.0, 0.20))
+
+
 def _stop(w: float) -> QPainterPath:
     """A solid square with soft corners (stop the meeting)."""
     return _rrect(-0.36, -0.36, 0.36, 0.36, 0.09)
@@ -368,6 +374,7 @@ ICONS: dict[str, Callable[[float], QPainterPath]] = {
     "exclamationmark.triangle": _exclamation_triangle,
     "gearshape": _gearshape,
     "circle.fill": _record,
+    "record.circle": _record_circle,
     "stop.fill": _stop,
     "person": _person,
     "square.and.arrow.up": _square_and_arrow_up,

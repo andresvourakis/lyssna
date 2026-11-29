@@ -8,6 +8,8 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 import lyssna.ui.layout
 
 MODULES = sorted(f"lyssna.ui.layout.{m.name}" for m in pkgutil.iter_modules(lyssna.ui.layout.__path__))
@@ -39,6 +41,7 @@ SCRIPT = textwrap.dedent(
     assert pill.pick_form("idle", "recording", False, True) == "dictate"
     assert pill.pick_form("playing", "idle", True, True) == "sliver"
     assert pill.pick_form("idle", "idle", False, False) == ""
+    assert pill.pick_form("idle", "idle", False, False, "recording") == "meeting"
     assert pill.edge_frame((0.0, 0.0, 1000.0, 800.0), "bottom", -1.0, 60.0, 34.0) == ((470.0, 10.0), (60.0, 34.0))
     points = wave.wave_points(1.0, 0.0)
     assert len(points) == wave.STEPS + 1 and points[0] == (wave.WAVE_W / 2, wave.STROKE / 2)
@@ -86,3 +89,69 @@ def test_titled_windows_open_by_the_legacy_rules_for_their_whole_frame():
     assert open_at(vf, (540.0, 708.0), LIFTED) == (486, round(37 + (945 - 708) / 2 - 0.08 * 945))
     assert open_at(vf, (460.0, 322.0), UPPER) == (526, round(37 + 0.4 * (945 - 322)))
     assert open_at(vf, (540.0, 940.0), LIFTED)[1] == 37  # never above the visible frame
+
+
+def test_the_pill_shows_dictation_then_reading_then_the_meeting_then_rest():
+    from lyssna.ui.layout.pill import pick_form
+
+    for meeting in ("recording", "processing"):
+        assert pick_form("idle", "recording", False, True, meeting) == "dictate"
+        assert pick_form("idle", "working", True, True, meeting) == "dictate"
+        assert pick_form("playing", "idle", False, True, meeting) == "card"
+        assert pick_form("paused", "idle", True, True, meeting) == "sliver"
+        assert pick_form("idle", "idle", True, True, meeting) == "meeting"
+        assert pick_form("idle", "idle", False, False, meeting) == "meeting"  # also with the squiggle off
+    for meeting in ("idle", "done", "failed"):
+        assert pick_form("idle", "idle", False, True, meeting) == "rest"
+        assert pick_form("idle", "idle", False, False, meeting) == ""
+
+
+def test_the_meeting_time_and_percent():
+    from lyssna.ui.layout.pill import clock, percent, steady
+
+    assert [clock(s) for s in (0, 9.7, 754, 3599, 3725, 4354)] == ["0:00", "0:09", "12:34", "59:59", "1:02:05", "1:12:34"]
+    assert [percent(f) for f in (0.0, 0.404, 1.0, 1.5, -1.0)] == ["0%", "40%", "100%", "100%", "0%"]
+    assert steady("1:23") == "00:00" and steady("12:34") == "00:00" and steady("1:12:34") == "0:00:00"
+    assert steady("1:23", "") == "0:00" and steady("40%", "") == "00%"
+
+
+def test_the_meeting_capsule_and_its_open_form_are_siblings_of_the_dictation_capsule():
+    from lyssna.ui.layout.pill import (
+        CAP_W,
+        COMPACT_H,
+        FINISH_D,
+        MEET_ACROSS,
+        MEET_H,
+        MEET_MARK,
+        MEET_STOP_GAP,
+        MEET_TEXT_GAP,
+        MEET_WAVE_AT,
+        meeting_open_parts,
+        meeting_start_scale,
+    )
+    from lyssna.ui.layout.wave import CAPSULE_INSET, WAVE_H
+
+    assert MEET_ACROSS == CAPSULE_INSET + CAP_W  # flush with the edge, the capsule as far in as the dictation one
+    assert MEET_H - MEET_WAVE_AT - WAVE_H == (COMPACT_H - WAVE_H) / 2  # the wave's end margin is the dictation one
+    assert MEET_WAVE_AT == CAP_W / 2 + MEET_MARK / 2 + 6
+
+    flat = meeting_open_parts(36.0, True, upright=False)
+    (w, h), (mx, my, mw, mh), (tx, ty, tw, th), (sx, sy, sd, _) = flat["size"], flat["mark"], flat["text"], flat["stop"]
+    assert h == CAP_W and w == 101.0
+    assert (mx + mw / 2, my + mh / 2) == (CAP_W / 2, CAP_W / 2)  # the mark concentric with the left end
+    assert (sx + sd / 2, sy + sd / 2) == (w - CAP_W / 2, CAP_W / 2) and sd == FINISH_D  # the stop with the right end
+    assert tx == mx + mw + MEET_TEXT_GAP and sx == tx + tw + MEET_STOP_GAP and (ty, th) == (0.0, CAP_W)
+    hours = meeting_open_parts(48.0, True, upright=False)
+    assert hours["size"][0] == w + 12  # longer by the digits only
+    writing = meeting_open_parts(30.0, False, upright=False)
+    assert writing["stop"] is None and writing["size"][0] < w
+
+    up = meeting_open_parts(36.0, True, upright=True)
+    (uw, uh), (umx, umy, umw, umh), (_tx, _ty, utw, _th), (usx, usy, usd, _) = up["size"], up["mark"], up["text"], up["stop"]
+    assert uw == 56.0 and umx + umw / 2 == uw / 2 == usx + usd / 2 and utw == 36.0
+    assert uh - (umy + umh / 2) == CAP_W / 2 and usy == (uw - FINISH_D) / 2  # the stop concentric with the bottom end
+    assert meeting_open_parts(10.0, True, upright=True)["size"][0] == CAP_W  # never narrower than the capsule
+
+    assert meeting_start_scale(101.0, 34.0) == pytest.approx(MEET_H / 101.0)  # flat: from the capsule's length
+    assert meeting_start_scale(34.0, 101.0) == pytest.approx(34.0 / 101.0)  # sideways: from its thickness
+    assert meeting_start_scale(50.0, 30.0) == 1.0
