@@ -447,6 +447,35 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
     return True
 
 
+def forget_mouse_buttons(widget, force: bool = False) -> bool:
+    """Tell Qt's view of the widget's window that no mouse button is held, as Qt does itself
+    after one of its own native menus (QCocoaMenu::showPopup). The view keeps the buttons it
+    believes held, adding one on its press and taking it away on its release, and sends every
+    mouse event with them; an NSMenu opened on a press (a row's right-click menu, pop_up_menu)
+    runs its own loop that swallows that button's release. Left so, the view goes on sending
+    every later click in the window as if the right button were still down, and Qt gives it to
+    the widget right-clicked before, or drops its release: no row can be chosen until the app
+    restarts. Unless `force`, only when no button is held now (NSEvent.pressedMouseButtons), so
+    a real press is never cut short. Returns True when the view was told; never raises."""
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() != "cocoa":
+        return False
+    try:
+        from AppKit import NSEvent
+
+        if not force and int(NSEvent.pressedMouseButtons()):
+            return False
+        view = _native_view(widget)
+        if view is None or not view.respondsToSelector_("resetMouseButtons"):
+            return False
+        view.resetMouseButtons()
+    except Exception:
+        log.warning("could not reset the window's mouse buttons", exc_info=True)
+        return False
+    return True
+
+
 def _menu_images(rows) -> dict:
     """Each row's SF Symbol as a template image, by row index; empty unless every row (but the
     separators) names a symbol this macOS has."""

@@ -958,3 +958,356 @@ def test_idle_polling_does_not_recreate_rows(shown):
     w.rows()[1].set_hover(True)
     w.tick()
     assert [id(r) for r in w.rows()] == rows
+
+
+# -- clicks after a menu, a delete or a rename -------------------------------------------------
+#
+# Qt's view of a Mac window (QNSView) keeps the set of mouse buttons it believes are held: a
+# press adds its button, a release takes it away, and every mouse event carries the set. A
+# native menu opened on a right-button press (pop_up_menu, an NSMenu) runs its own loop, which
+# swallows that button's release, so the set kept the right button. Qt's own menus reset the set
+# afterwards (QCocoaMenu::showPopup calls the view's resetMouseButtons); Lyssna's did not, and
+# from then on Qt took every left click in the window for a second button: the press went to the
+# row right-clicked before (or, once that row was gone, the release was dropped), so no row could
+# be chosen until Lyssna was restarted. `Mac` models that view; the events go through Qt's own
+# routing (QWidgetWindow), as a real click does.
+
+
+class Mac:
+    """The button set of Qt's view of the window (QNSView's m_buttons) and the buttons really
+    held, a native menu that swallows the release of the press that opened it, the confirmation
+    sheet, and forget_mouse_buttons (the view's resetMouseButtons)."""
+
+    NATIVE_MENUS = True
+
+    def __init__(self, window, pick: str | None = None):
+        from lyssna import host
+
+        self.base = host.window  # everything else, as the tests' host has it
+        self.window = window
+        self.held = Qt.MouseButton.NoButton   # what Qt's view believes
+        self.down = Qt.MouseButton.NoButton   # what the hand holds
+        self.pick = pick                      # the menu row chosen, by title (None: dismissed)
+        self.menus: list[list] = []
+        self.sheets: list = []
+        self.resets = 0
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+    # the view
+    def _send(self, kind, widget, button, at=None):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        local = at if at is not None else widget.rect().center()
+        pos = QPointF(widget.mapTo(self.window, local))
+        ev = QMouseEvent(kind, pos, pos, QPointF(widget.mapToGlobal(local)), button, self.held,
+                         Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(self.window.windowHandle(), ev)
+
+    def press(self, widget, button=Qt.MouseButton.LeftButton, at=None):
+        from PySide6.QtCore import QEvent
+
+        self._send(QEvent.Type.MouseMove, widget, Qt.MouseButton.NoButton, at)  # the hand comes to it first
+        self.held |= button
+        self.down |= button
+        self._send(QEvent.Type.MouseButtonPress, widget, button, at)
+
+    def release(self, widget, button=Qt.MouseButton.LeftButton, at=None):
+        from PySide6.QtCore import QEvent
+
+        self.held &= ~button
+        self.down &= ~button
+        self._send(QEvent.Type.MouseButtonRelease, widget, button, at)
+
+    def click(self, widget):
+        self.press(widget)
+        self.release(widget)
+
+    def right_click(self, widget):
+        """A right-click on `widget`: the menu opens on the press and its loop takes the release."""
+        self.press(widget, Qt.MouseButton.RightButton)
+        self.down &= ~Qt.MouseButton.RightButton  # let go over the menu: the view never hears it
+
+    # host.window
+    def pop_up_menu(self, rows, x, y, picked):
+        self.menus.append(rows)
+        titles = [None if r is None else r[0] for r in rows]
+        if self.pick is not None:
+            picked(titles.index(self.pick))
+        return True
+
+    def confirm_sheet(self, widget, message, info, ok, then):
+        self.sheets.append(then)
+        return True
+
+    def forget_mouse_buttons(self, widget, force=False):
+        if self.down and not force:
+            return False
+        self.held = Qt.MouseButton.NoButton
+        self.resets += 1
+        return True
+
+
+def distinct(store, clock, n=4):
+    """`n` meetings an hour apart, each with its own words; newest first in the list."""
+    ids = []
+    for i in range(n):
+        turns = [{"speaker": "s1", "start": 1.0, "end": 5.0, "text": f"Meeting number {i} says this."}]
+        ids.append(add(store, clock, f"M{i}", NOW - timedelta(hours=n - i), turns=turns))
+    return ids
+
+
+@pytest.fixture
+def on_mac(make, store, clock, monkeypatch):
+    from lyssna import host
+
+    distinct(store, clock)
+    w = make()
+    lib = w.window()
+    lib.resize(990, 730)
+    lib.show()
+    mac = Mac(lib)
+    monkeypatch.setattr(host, "window", mac)
+    yield w, mac
+    lib.hide()
+
+
+def flush():
+    """What the event loop does between two clicks: the rows a rebuild let go are deleted."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def every_row_chooses(w, mac):
+    """Click every row in turn, twice round: each click chooses its meeting and shows its words."""
+    for _ in range(2):
+        for i in range(len(w.rows())):
+            row = w.rows()[i]
+            mac.click(row)
+            flush()
+            m = w._store().get(row.meeting_id)
+            assert w.selected_id() == m.id and w._row(m.id).selected, (i, m.title)
+            assert w.title_view.text == m.title and m.turns[0]["text"] in transcript(w), (i, m.title)
+
+
+def healed(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "would have been ignored" in r.getMessage()]
+
+
+@pytest.mark.parametrize("pick", [L.DELETE, L.MENU_COPY, L.MENU_RENAME, None])
+def test_rows_choose_after_the_right_click_menu(on_mac, caplog, pick):
+    """The owner's report: after deleting a meeting from its right-click menu no other meeting
+    could be chosen. Any row of that menu (or none) left the window so, delete or not: the menu
+    took the right button's release. Now the window is told no button is held once the menu
+    closes, before its choice runs, and every click chooses as before (the fallback below is
+    not needed)."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
+    w, mac = on_mac
+    mac.pick = pick
+    gone = w.rows()[1].meeting_id
+    mac.right_click(w.rows()[1])
+    assert len(mac.menus) == 1 and w.selected_id() == gone
+    assert mac.resets >= 1 and mac.held == Qt.MouseButton.NoButton
+    if pick == L.DELETE:
+        assert len(mac.sheets) == 1
+        mac.sheets[0]()  # Delete
+        assert w._store().get(gone) is None and len(w.rows()) == 3
+    if pick == L.MENU_RENAME:
+        assert w._renaming == gone  # the field stays open until a click elsewhere saves it
+    flush()
+    every_row_chooses(w, mac)
+    assert w._renaming is None and healed(caplog) == []
+
+
+def test_the_menus_choice_runs_after_the_window_hears_no_button_is_held(on_mac):
+    w, mac = on_mac
+    seen = []
+    mac.pick = L.MENU_COPY
+    real = w._copy_from_list
+    w._copy_from_list = lambda mid: (seen.append(mac.held), real(mid))
+    for row in w.rows():
+        row.owner = w
+    mac.right_click(w.rows()[2])
+    assert seen == [Qt.MouseButton.NoButton]  # an Export… dialog opened by the choice finds the window sound
+
+
+def test_a_click_qt_counts_another_button_for_still_chooses_and_says_why(on_mac, caplog):
+    """The fallback: a release lost some other way (Qt still counts the right button as held,
+    nothing pressed before is left): the press chooses, the window is told no button is held,
+    and one line in the log says why the click would have been ignored."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
+    w, mac = on_mac
+    mac.held = Qt.MouseButton.RightButton
+    row = w.rows()[3]
+    mac.click(row)
+    flush()
+    assert w.selected_id() == row.meeting_id
+    lines = healed(caplog)
+    assert len(lines) == 1 and lines[0].startswith("meetings: ") and "the right button" in lines[0]
+    assert row.meeting_id in lines[0] and "reset" in lines[0]
+    every_row_chooses(w, mac)
+    assert len(healed(caplog)) == 1  # once healed, clicks are plain clicks again
+
+
+def test_a_click_qt_gives_to_the_row_pressed_before_still_chooses_and_says_why(on_mac, caplog):
+    """The fallback, when the menu's own reset was missed: the press goes to the row
+    right-clicked before (the pointer is not on it); the row under the pointer is chosen."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
+    w, mac = on_mac
+    mac.pick = L.MENU_COPY
+    real = mac.forget_mouse_buttons
+    mac.forget_mouse_buttons = lambda widget, force=False: False  # this one time, as before the fix
+    first = w.rows()[0]
+    mac.right_click(first)
+    assert mac.held == Qt.MouseButton.RightButton
+    mac.forget_mouse_buttons = real
+    other = w.rows()[2]
+    mac.click(other)
+    flush()
+    assert w.selected_id() == other.meeting_id
+    assert len(healed(caplog)) == 1
+    every_row_chooses(w, mac)
+    assert len(healed(caplog)) == 1
+
+
+def test_a_rebuilt_list_and_a_reopened_window_forget_a_lost_release(on_mac, store, clock):
+    w, mac = on_mac
+    mac.held = Qt.MouseButton.RightButton
+    add(store, clock, "New", NOW - timedelta(minutes=5))
+    w.tick()  # the store changed: the list is rebuilt
+    assert mac.held == Qt.MouseButton.NoButton
+    mac.held = Qt.MouseButton.RightButton
+    w.window().hide()
+    w.window().show()
+    assert mac.held == Qt.MouseButton.NoButton
+    mac.held = mac.down = Qt.MouseButton.LeftButton  # a button really held is never forgotten
+    add(store, clock, "Newer", NOW - timedelta(minutes=1))
+    w.tick()
+    assert mac.held == Qt.MouseButton.LeftButton
+    mac.held = mac.down = Qt.MouseButton.NoButton
+    every_row_chooses(w, mac)
+
+
+def test_rows_choose_while_a_transcript_is_written(on_mac, store, clock):
+    """A meeting being written changes the store on every poll, so the list is rebuilt between
+    the clicks (and its menu cannot delete it): every click still chooses."""
+    w, mac = on_mac
+    writing = add(store, clock, "Writing", NOW - timedelta(minutes=30), status="processing")
+    w.tick()
+    mac.pick = L.DELETE  # disabled for it: nothing happens
+    mac.menus.clear()
+    mac.pick = None
+    mac.right_click(w._row(writing))
+    assert w.selected_id() == writing and not mac.sheets
+    for n in range(8):
+        store.update(writing, seconds=60 + n)
+        w.tick()
+        row = w.rows()[n % len(w.rows())]
+        mac.click(row)
+        flush()
+        assert w.selected_id() == row.meeting_id, n
+
+
+# -- the delete question, answered whenever ------------------------------------------------
+
+
+def test_a_late_answer_deletes_and_keeps_another_choice(on_mac, store):
+    """The sheet's answer may come after the list was rebuilt and another meeting chosen: the
+    meeting asked about is deleted, the choice made meanwhile stays."""
+    w, mac = on_mac
+    asked = w.selected_id()
+    key(w, Qt.Key.Key_Delete)
+    other = w.rows()[2].meeting_id
+    w.select(other)
+    w._refresh(force=True)
+    mac.sheets[0]()
+    flush()
+    assert store.get(asked) is None and w.selected_id() == other
+    every_row_chooses(w, mac)
+
+
+def test_an_answer_twice_deletes_once(on_mac, store, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
+    w, mac = on_mac
+    ids = [r.meeting_id for r in w.rows()]
+    key(w, Qt.Key.Key_Delete)
+    mac.sheets[0]()
+    chosen = w.selected_id()
+    mac.sheets[0]()
+    assert [m.id for m in store.meetings()] == ids[1:] and w.selected_id() == chosen
+    assert any("second answer" in r.getMessage() for r in caplog.records)
+    every_row_chooses(w, mac)
+
+
+def test_no_answer_leaves_nothing_behind(on_mac, store):
+    """Cancel never calls back: nothing was set while asking, so the list works on."""
+    w, mac = on_mac
+    mac.right_click(w.rows()[1])  # the menu dismissed
+    mac.pick = L.DELETE
+    mac.right_click(w.rows()[2])
+    assert len(mac.sheets) == 1  # and never answered
+    flush()
+    every_row_chooses(w, mac)
+    assert len(store.meetings()) == 4
+
+
+def test_an_answer_after_the_window_closed_or_went(qapp, store, clock, monkeypatch):
+    from lyssna import host
+
+    a, b, c = three(store, clock)
+    lib = LW.LibraryWindow(meetings=store, now=clock, section="meetings")
+    lib.prepare()
+    w = lib.meetings
+    mac = Mac(lib)
+    monkeypatch.setattr(host, "window", mac)
+    key(w, Qt.Key.Key_Delete)
+    lib.close()  # only hidden
+    mac.sheets[0]()
+    assert store.get(c) is None and w.selected_id() == b
+    w.select(a)
+    key(w, Qt.Key.Key_Delete)
+    import shiboken6
+
+    shiboken6.delete(lib)  # the window itself is gone
+    mac.sheets[1]()
+    assert store.get(a) is None and store.get(b) is not None
+
+
+def test_rows_choose_after_a_delete_from_the_more_menu(on_mac):
+    w, mac = on_mac
+    mac.pick = L.DELETE
+    gone = w.selected_id()
+    mac.click(w.more_button)
+    assert len(mac.menus) == 1 and len(mac.sheets) == 1
+    mac.sheets[0]()
+    flush()
+    assert w._store().get(gone) is None
+    every_row_chooses(w, mac)
+
+
+@pytest.mark.parametrize("confirm", [True, False])
+def test_rows_choose_after_the_delete_key(on_mac, confirm):
+    """Deleting from the "…" menu or with the Delete key never lost a release (the menu opens on
+    the button's release); they are tested all the same."""
+    w, mac = on_mac
+    mac.click(w.rows()[2])
+    gone = w.selected_id()
+    key(w, Qt.Key.Key_Delete)
+    assert len(mac.sheets) == 1
+    if confirm:
+        mac.sheets[0]()
+    flush()
+    assert (w._store().get(gone) is None) == confirm
+    every_row_chooses(w, mac)

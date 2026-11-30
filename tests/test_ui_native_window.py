@@ -449,7 +449,8 @@ def test_the_twins_offer_the_same_functions():
     assert {"make_floating", "set_click_through", "bring_to_top", "is_on_screen", "prepare_app", "hide_dock_icon",
             "activate_app", "set_dark_title_bar", "left_button_down", "popups_over", "front_app",
             "watch_mouse_enter", "pop_up_menu", "confirm_sheet", "watch_wake",
-            "set_capture_hidden"} == _public_functions(mac_window)
+            "set_capture_hidden", "forget_mouse_buttons"} == _public_functions(mac_window)
+    assert win_window.forget_mouse_buttons(FakeWidget(), force=True) is False  # Qt hears every release there
     assert win_window.watch_wake(lambda: None) is None  # nothing to watch on Windows
     assert win_window.DETECTS_POPUPS is True and mac_window.DETECTS_POPUPS is False
     assert win_window.NATIVE_MENUS is False and mac_window.NATIVE_MENUS is True
@@ -981,6 +982,7 @@ def test_the_mac_watch_does_nothing_without_cocoa(qapp, monkeypatch):
     assert mac_window.pop_up_menu([("1×", True)], 0, 0, lambda i: None) is False  # the caller draws its own menu
     assert mac_window.pop_up_menu([("Show Original", False, False)], 0, 0, lambda i: None) is False
     assert mac_window.confirm_sheet(QWidget(), "Delete?", "", "Delete", lambda: None) is False  # the caller asks its own way
+    assert mac_window.forget_mouse_buttons(QWidget(), force=True) is False
 
 
 def test_the_mac_menu_has_symbols_on_every_row_or_none():
@@ -1339,3 +1341,86 @@ def test_a_real_panel_rebuilds_itself_as_a_new_window_with_its_settings():
     assert out["rebuilt_click_through"]["number"] != out["rebuilt"]["number"]
     assert not out["rebuilt"]["ignores_mouse"] and out["rebuilt_click_through"]["ignores_mouse"]
     assert out["observers"] == 4 and out["woke"] == 1
+
+
+LOST_RELEASE = textwrap.dedent(
+    """
+    import json, time
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    app = QApplication(["lyssna-native-window-test"])
+    app.setQuitOnLastWindowClosed(False)
+    import AppKit
+    from lyssna.mac import window as mac_window
+
+    def pump(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            QCoreApplication.processEvents()
+            time.sleep(0.005)
+
+    class Probe(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.seen = []
+
+        def mousePressEvent(self, ev):
+            self.seen.append(["press", ev.button().value, ev.buttons().value])
+
+        def mouseReleaseEvent(self, ev):
+            self.seen.append(["release", ev.button().value, ev.buttons().value])
+
+        def contextMenuEvent(self, ev):
+            ev.accept()
+
+    w = Probe()
+    w.resize(240, 140)
+    w.show()
+    pump(0.3)
+    view = mac_window._native_view(w)
+    win = view.window()
+
+    def send(kind, method):
+        ev = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
+            kind, (60.0, 60.0), 0, AppKit.NSProcessInfo.processInfo().systemUptime(), win.windowNumber(), None, 0, 1, 1.0)
+        getattr(view, method)(ev)
+        pump(0.05)
+
+    def click():
+        w.seen.clear()
+        send(AppKit.NSEventTypeLeftMouseDown, "mouseDown_")
+        send(AppKit.NSEventTypeLeftMouseUp, "mouseUp_")
+        return list(w.seen)
+
+    out = {"platform": app.platformName(), "plain": click()}
+    send(AppKit.NSEventTypeRightMouseDown, "rightMouseDown_")  # a native menu's loop takes its release
+    out["stuck"] = click()
+    out["forgot"] = mac_window.forget_mouse_buttons(w, force=True)
+    out["after"] = click()
+    w.hide()
+    pump(0.05)
+    print("RESULT " + json.dumps(out))
+    """
+)
+
+
+@pytest.mark.skipif(not _window_server(), reason="needs a Mac with a window server")
+def test_a_real_window_forgets_a_right_button_whose_release_was_lost():
+    """On Qt's real Mac view: a right press whose release never came (a native menu's loop took
+    it) makes every later left click carry the right button too, as the owner's stuck list did;
+    forget_mouse_buttons (the view's resetMouseButtons, as Qt calls after its own menus) ends it."""
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    env["QT_QPA_PLATFORM"] = "cocoa"
+    env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"  # as in the tests above
+    result = subprocess.run([sys.executable, "-c", LOST_RELEASE], cwd=REPO, env=env, capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    line = next(x for x in result.stdout.splitlines() if x.startswith("RESULT "))
+    out = json.loads(line[len("RESULT "):])
+    assert out["platform"] == "cocoa"
+    left, right = Qt.MouseButton.LeftButton.value, Qt.MouseButton.RightButton.value
+    assert out["plain"] == [["press", left, left], ["release", left, 0]]
+    assert out["stuck"] == [["press", left, left | right], ["release", left, right]]  # Qt thinks right is still down
+    assert out["forgot"] is True
+    assert out["after"] == [["press", left, left], ["release", left, 0]]

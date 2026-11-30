@@ -261,12 +261,26 @@ def qt_menu(parent: QWidget, rows: list, arg) -> QMenu:
     return menu
 
 
+def forget_mouse_buttons(widget: QWidget, force: bool = False) -> bool:
+    """Tell the system's view of `widget`'s window that no mouse button is held (on the Mac,
+    host.window.forget_mouse_buttons; nothing elsewhere). Unless `force`, only when none is."""
+    forget = getattr(host.window, "forget_mouse_buttons", None)
+    return bool(forget(widget, force=force)) if forget is not None else False
+
+
 def pop_up(parent: QWidget, rows: list, arg, at: QPoint) -> QMenu | None:
     """Open a row menu with its corner at the global point `at`: the system's own (with each
-    row's symbol) where there is one, else ours, which is returned so the caller keeps it."""
+    row's symbol) where there is one, else ours, which is returned so the caller keeps it.
+    The system's menu swallows the release of the right-click that opened it, so the window is
+    told afterwards that no button is held, as Qt does after its own (else every later click in
+    the window went to the row right-clicked, or was lost)."""
     if getattr(host.window, "NATIVE_MENUS", False):
         native = [None if r is None else (r[0], False, r[3], r[1]) for r in rows]
-        if host.window.pop_up_menu(native, at.x(), at.y(), lambda i: rows[i][2](arg)):
+        chosen: list[int] = []
+        if host.window.pop_up_menu(native, at.x(), at.y(), chosen.append):
+            forget_mouse_buttons(parent, force=True)  # first: the choice may open a dialog
+            if chosen:
+                rows[chosen[0]][2](arg)
             return None
     menu = qt_menu(parent, rows, arg)
     menu.popup(at)

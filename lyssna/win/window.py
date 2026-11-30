@@ -145,6 +145,12 @@ def pop_up_menu(rows, x: float, y: float, picked) -> bool:
     return False
 
 
+def forget_mouse_buttons(widget, force: bool = False) -> bool:
+    """Nothing to reset on Windows: no native menu runs a loop of its own here (pop_up_menu
+    shows nothing), so Qt hears every button's release. Returns False."""
+    return False
+
+
 def confirm_sheet(widget, message: str, info: str, ok: str, then) -> bool:
     """Nothing native to show on Windows: the interface asks with its own dialog. Returns False."""
     return False

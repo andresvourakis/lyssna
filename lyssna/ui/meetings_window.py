@@ -47,6 +47,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRectF, QStandardPaths, Qt
 from PySide6.QtGui import (
     QBrush,
@@ -74,7 +75,18 @@ from .history_window import FieldBox, LineField, RowIcon, copy_to_clipboard, lat
 from .icons import draw_icon, icon_rect
 from .layout import library as LB
 from .layout import meetings as L
-from .library_parts import DayHeader, EmptyBlock, Item, RuledCanvas, Section, paint_tint, pop_up, qt_menu, scroll_bar_style
+from .library_parts import (
+    DayHeader,
+    EmptyBlock,
+    Item,
+    RuledCanvas,
+    Section,
+    forget_mouse_buttons,
+    paint_tint,
+    pop_up,
+    qt_menu,
+    scroll_bar_style,
+)
 from .widgets import PillButton, ProgressBar, button_focus, rounded
 from .window import Hairline, Label, css, ink_left, place, selection_style
 
@@ -128,6 +140,12 @@ class ListNote(Item):
         p.setPen(theme.content_dim())
         theme.draw_text_at(p, L.ROW_PAD_X, L.HEADER_ABOVE + QFontMetricsF(self.font_).ascent(), self.text, self.font_)
         p.end()
+
+
+def _button_names(buttons) -> str:
+    names = [name for flag, name in ((Qt.MouseButton.RightButton, "the right button"),
+                                     (Qt.MouseButton.MiddleButton, "the middle button")) if buttons & flag]
+    return " and ".join(names) or "another button"
 
 
 def deletable(meeting: Meeting | None) -> bool:
@@ -216,6 +234,12 @@ class MeetingRow(Item):
     def mousePressEvent(self, ev) -> None:
         if ev.button() == Qt.MouseButton.LeftButton:
             ev.accept()
+            held = ev.buttons() & ~Qt.MouseButton.LeftButton
+            if held != Qt.MouseButton.NoButton or not self.rect().contains(ev.position().toPoint()):
+                # Qt believes another button is down (its release was lost), so this press came
+                # here and its release will not choose: choose on the press instead.
+                self.owner.stale_press(self, ev.globalPosition().toPoint(), held)
+                return
             self.owner._clicks.pressed(self)
             return
         super().mousePressEvent(ev)
@@ -982,6 +1006,8 @@ class MeetingsSection(Section):
         self._layout()
         bar.setValue(keep)
         self._sync_hover()
+        if self.isVisible():
+            forget_mouse_buttons(self)  # a lost release never outlives the list (only when no button is down)
 
     def _list_items(self) -> list[Item]:
         if not self._list:  # with no meetings at all there is no list, only the empty state
@@ -1008,6 +1034,29 @@ class MeetingsSection(Section):
 
     def rows(self) -> list[MeetingRow]:
         return [i for i in self.items if isinstance(i, MeetingRow)]
+
+    def _row_at(self, at: QPoint) -> MeetingRow | None:
+        """The row under the global point `at`, if any."""
+        pos = self.doc.mapFromGlobal(at)
+        return next((r for r in self.rows() if r.geometry().contains(pos)), None)
+
+    def stale_press(self, row: MeetingRow, at: QPoint, held) -> None:
+        """A left press on the list that Qt routed as if another button were still down: the
+        release of an earlier press was lost (a native menu's loop took it), so Qt gave this
+        press to the row pressed before, or will drop its release, and no click would choose.
+        Says why in the log, tells the window no button is held, and chooses the row under the
+        pointer now."""
+        target = self._row_at(at)
+        if held != Qt.MouseButton.NoButton:
+            why = f"Qt still counted {_button_names(held)} as held"
+        else:
+            why = f"Qt sent it to row {row.meeting_id}, which the pointer is not on"
+        reset = forget_mouse_buttons(self, force=True)
+        log.info("meetings: a click on the list would have been ignored (%s); %s, %s", why,
+                 "the window's mouse buttons were reset" if reset else "nothing to reset here",
+                 f"chose the row under the pointer, {target.meeting_id}" if target is not None else "no row under the pointer")
+        if target is not None:
+            self.select(target.meeting_id, focus_list=True)
 
     def selected_id(self) -> str | None:
         return self._selected
@@ -1511,15 +1560,29 @@ class MeetingsSection(Section):
             self.on_open_folder(self._meeting.id)
 
     def delete_meeting(self) -> None:
+        """Ask, then delete the meeting shown. Nothing is held while the question is open (no
+        flag, no grab), so an answer that never comes (Cancel) leaves nothing behind; and the
+        answer is safe whenever it comes: late (the list rebuilt, another meeting chosen
+        meanwhile), twice, or after the window closed."""
         m = self._meeting
         if not deletable(m):
             return
+        answered = []
 
         def delete() -> None:
+            if answered:
+                log.info("meetings: a second answer to the delete question was ignored")
+                return
+            answered.append(True)
+            if not shiboken6.isValid(self):  # the window is gone: the meeting is still deleted, as asked
+                self._store().delete(m.id)
+                return
             ids = [x.id for x in self._list]
             at = ids.index(m.id) if m.id in ids else 0
-            self._end_edits(save=False)
-            if self._store().delete(m.id):
+            shown = self._selected == m.id
+            if shown:
+                self._end_edits(save=False)
+            if self._store().delete(m.id) and shown:
                 rest = [i for i in ids if i != m.id]
                 self._selected = rest[min(at, len(rest) - 1)] if rest else None  # the next one down
             self._refresh(force=True)

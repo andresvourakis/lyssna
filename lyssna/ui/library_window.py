@@ -57,7 +57,7 @@ from .layout.history import (
     ease_out,
 )
 from .layout.window import CENTRED
-from .library_parts import Section
+from .library_parts import Section, forget_mouse_buttons
 from .mark import MarkView
 from .meetings_window import MeetingsSection
 from .widgets import rounded
@@ -241,6 +241,7 @@ class LibraryWindow(LyssnaWindow):
         self.raise_()
         self.activateWindow()
         host.window.activate_app()
+        forget_mouse_buttons(self)  # a button release lost before never outlives a reopen (only when none is down)
         self._timer.start()
 
     def show_meeting(self, meeting_id: str = "") -> None:
