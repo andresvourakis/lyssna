@@ -151,7 +151,7 @@ The Windows app reads, dictates and connects the same way as the Mac app, and ma
 
 **Microphone.** Windows does not ask each desktop app for the microphone. Lyssna can use it when microphone access, and microphone access for desktop apps, are on in **Settings > Privacy & security > Microphone**. The microphone is on only while you dictate or record a meeting, and the Windows microphone indicator shows only then.
 
-**Meeting notes.** On Windows a meeting records only the microphone for now: recording the computer's sound is not built yet, so the transcript has only what the microphone hears. The tray icon gets a red dot while a meeting records. Everything else about meetings is the same as on the Mac, and nothing is sent anywhere.
+**Meeting notes.** On Windows a meeting records the microphone and the computer's sound. The computer's sound is recorded with Windows' application loopback capture, which leaves out Lyssna's own read-aloud voice. It needs Windows 10 version 2004 or later; on older versions only the microphone is recorded. Windows asks no permission for the computer's sound and shows no indicator for it, so the tray icon's red dot is the sign that a meeting records. To offer to record a call, Lyssna checks every 2 seconds which apps are recording from a microphone, through Windows' list of audio sessions; it reads only their names, never their sound. Everything else about meetings is the same as on the Mac, and nothing is sent anywhere.
 
 **Start at login.** Only if you turn on **Settings > Start at Login**. Lyssna then adds a value named `Lyssna`, with the path of `Lyssna.exe`, under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
 
