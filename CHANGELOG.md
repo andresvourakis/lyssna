@@ -17,6 +17,8 @@
 - Setup has a Meetings tab, with the microphone, the computer's sound, the
   speech models and the meeting shortcut.
 - The play button also appears for text you select in a meeting transcript.
+- Lists you dictate as "number one, number two" are now typed as numbered
+  lists. Before, Lyssna typed them as one paragraph.
 - When the player is docked at the edge of the screen, it is a plain bar that
   fills up as Lyssna reads.
 - The support line in History now reads "Lyssna is free and maintained by one
