@@ -3,7 +3,8 @@
 A small local model can answer a dictated question, obey a dictated command, drop a "not" or
 change a number. `check` compares the text the cleaner was given with the cleaner's output
 and rejects anything that looks like one of those failures; the pipeline then pastes the
-rules-only text instead.
+rules-only text instead. It also rejects an output that dropped a spoken list's markers
+("bullet, ... bullet, ...") so that the rules can lay the list out.
 
 Spoken self-corrections ("fifteen, no sorry, fifty") legitimately remove words, numbers and
 negations. A strong correction cue therefore opens a *correction span* (the cue plus the 8
@@ -26,7 +27,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .rules import FILLER_SOUNDS, edit_distance, light_clean
+from .rules import FILLER_SOUNDS, edit_distance, format_lists, light_clean
 
 __all__ = ["CORRECTION_CUES", "GuardResult", "check", "final_text", "number_groups"]
 
@@ -111,6 +112,8 @@ _ORD_TENS = {w: (i + 2) * 10 for i, w in enumerate(
 _SCALES = {"hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
 # Spoken list markers ("first ... second ..."), ignored in raw when cleaned is a list.
 _LIST_ORDINALS = frozenset([*_ORD_UNITS, "tenth"])
+# Words that name a list marker before its number ("number two", "point one").
+_MARKER_WORDS = frozenset({"number", "point"})
 # Words that make a lone "one" a number ("one hour", "one dollar").
 _MEASURE_UNITS = frozenset(
     """
@@ -382,12 +385,37 @@ def number_groups(text: str) -> list[str]:
     return [g.digits for g in _groups(*_tokens_and_gaps(text)) if not g.pronoun_one]
 
 
+def _spoken_markers(tokens: Sequence[str], gaps: Sequence[str], groups: Sequence[_Group], items: int) -> set[int]:
+    """Indexes of the raw groups that are spoken list markers the cleaned list replaced with
+    its "1. " lines: a lone number from 1 to the number of list lines, either said after
+    "number" or "point" ("number 2", "point one"), or opening a sentence and followed by
+    punctuation ("1. buy milk", "One, buy milk")."""
+    found = set()
+    for g in groups:
+        i = g.index
+        if not g.digits.isdigit() or not 1 <= int(g.digits) <= items:
+            continue
+        if i + 1 < len(tokens) and _is_number_word(tokens[i + 1]) and _joins(gaps[i + 1]):
+            continue  # part of a longer number group
+        after = gaps[i + 1] if i + 1 < len(gaps) else ""
+        named = i > 0 and tokens[i - 1] in _MARKER_WORDS and _joins(gaps[i])
+        opens = (i == 0 or any(ch in ".!?:;\n" for ch in gaps[i])) and any(ch in ",:.;-" for ch in after)
+        if named or opens:
+            found.add(i)
+    return found
+
+
 def _numbers_ok(raw: str, cleaned: str, cues: Sequence[_Cue], span: Sequence[bool]) -> bool:
-    """Compare number groups: none invented or changed, none lost outside a correction."""
+    """Compare number groups: none invented or changed, none lost outside a correction. When
+    cleaned is a list, the spoken markers it replaced ("first", "number 2", "one,") may go."""
     is_list = _is_list(cleaned)
-    raw_groups = [g for g in _groups(*_tokens_and_gaps(raw)) if not g.pronoun_one and not (is_list and g.list_ordinal)]
+    tokens, gaps = _tokens_and_gaps(raw)
+    all_groups = [g for g in _groups(tokens, gaps) if not g.pronoun_one]
+    markers = (_spoken_markers(tokens, gaps, all_groups, len(_LIST_MARKER_RE.findall(cleaned)))
+               if is_list else set())
+    raw_groups = [g for g in all_groups if not (is_list and (g.list_ordinal or g.index in markers))]
     cleaned_counts = Counter(number_groups(cleaned))
-    if cleaned_counts - Counter(g.digits for g in raw_groups):
+    if cleaned_counts - Counter(g.digits for g in all_groups):
         return False  # a number raw does not have: invented or changed
 
     # Match raw groups outside spans first, so leftovers fall inside spans if possible.
@@ -484,6 +512,16 @@ def _overlap_ok(raw_tokens: Sequence[str], cleaned_tokens: Sequence[str], terms:
     return present >= 0.7 * len(content)
 
 
+def _list_lost(raw: str, cleaned: str) -> bool:
+    """Raw holds a spoken list (rules.format_lists lays it out) but cleaned is no list and
+    cannot be laid out as one either: the model dropped the markers ("bullet, ... bullet, ...")
+    and the list with them."""
+    if _is_list(cleaned) or format_lists(cleaned) != cleaned:
+        return False
+    plain = light_clean(raw)
+    return format_lists(plain) != plain
+
+
 # -- public API -------------------------------------------------------------------------------
 
 
@@ -538,6 +576,9 @@ def check(raw: str, cleaned: str, terms: Sequence[str] = ()) -> GuardResult:
 
     if not _overlap_ok(raw_tokens, cleaned_tokens, terms):
         return GuardResult(False, "overlap")
+
+    if _list_lost(raw, stripped):
+        return GuardResult(False, "list_lost")
 
     return _OK
 

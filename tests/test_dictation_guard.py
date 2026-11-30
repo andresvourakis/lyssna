@@ -359,3 +359,88 @@ def test_same_spoken_digits_are_accepted(raw: str, cleaned: str) -> None:
 )
 def test_changed_spoken_digits_are_rejected(raw: str, cleaned: str) -> None:
     assert check(raw, cleaned) == GuardResult(False, "numbers")
+
+
+# -- spoken lists: S1-mini's recorded outputs (2026-11-30, s1-mini-q4_k_m on an M-series Mac) -----
+
+# (transcript, the model's output, the guard's verdict). Before the spoken-marker rule the first
+# seven were rejected as "numbers" and the paragraph was typed instead of the list.
+RECORDED_LISTS = [
+    pytest.param("Number 1, buy milk. Number 2, call the bank. Number 3, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", "ok", id="number-digits"),
+    pytest.param("1. Buy milk. 2. Call the bank. 3. Book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", "ok", id="bare-digits"),
+    pytest.param("We need three things for the launch. Number one, the slides. Number two, the budget. "
+                 "Number three, the guest list.",
+                 "We need three things for the launch:\n1. The slides.\n2. The budget.\n3. The guest list.",
+                 "ok", id="lead-in-number-words"),
+    pytest.param("We need three things for the launch. Number 1, the slides. Number 2, the budget. "
+                 "Number 3, the guest list.",
+                 "We need three things for the launch:\n1. The slides.\n2. The budget.\n3. The guest list.",
+                 "ok", id="lead-in-number-digits"),
+    pytest.param("Here is my plan for next week. Number one, I want to finish the onboarding flow and get it "
+                 "reviewed by Sara before Wednesday. Number two, we should not ship the pricing change until the "
+                 "legal team has signed off on it. Number three, I need to write the release notes and send them "
+                 "to the support team so they can prepare.",
+                 "Here is my plan for next week:\n\n1. I want to finish the onboarding flow and get it reviewed by "
+                 "Sara before Wednesday.\n2. We should not ship the pricing change until the legal team has signed "
+                 "off on it.\n3. I need to write the release notes and send them to the support team so they can "
+                 "prepare.", "ok", id="long-items"),
+    pytest.param("Thanks for the update on the project. I read through everything and I have a few notes. "
+                 "Number one, the timeline looks too tight. Number two, we are missing a budget for the "
+                 "contractors. Number three, the design review is not on the calendar. Let me know what you "
+                 "think and we can talk on Friday.",
+                 "Thanks for the update on the project. I read through everything, and I have a few notes:\n\n"
+                 "1. The timeline looks too tight.\n2. We are missing a budget for the contractors.\n3. The design "
+                 "review is not on the calendar.\n\nLet me know what you think, and we can talk on Friday.",
+                 "ok", id="mid-dictation"),
+    pytest.param("Um, so for the trip, number one, uh, passports. Number two, the tickets. Number three, um, "
+                 "the hotel booking.",
+                 "So for the trip:\n1. Passports.\n2. The tickets.\n3. The hotel booking.", "ok", id="fillers"),
+    pytest.param("First, buy milk. Second, call the bank. Third, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", "ok", id="ordinals"),
+    # left as sentences by the model, laid out afterwards by rules.format_lists
+    pytest.param("Number one, buy milk. Number two, call the bank. Number three, book the flights.",
+                 "Number one, buy milk. Number two, call the bank. Number three, book the flights.", "ok",
+                 id="unchanged-number-words"),
+    pytest.param("Point one, the slides are late. Point two, the budget is over.",
+                 "Point one, the slides are late. Point two, the budget is over.", "ok", id="unchanged-point"),
+    # the model dropped the markers and the list with them: the rules lay it out instead
+    pytest.param("Bullet, buy milk. Bullet, call the bank. Bullet, book the flights.",
+                 "Buy milk. Call the bank. Book the flights.", "list_lost", id="bullets-dropped"),
+    # controls
+    pytest.param("I need milk, eggs and bread.", "I need milk, eggs, and bread.", "ok", id="control-milk"),
+    pytest.param("Number one priority is the budget.", "Number one priority is the budget.", "ok",
+                 id="control-priority"),
+    pytest.param("Call me at one or two.", "Call me at 1 or 2.", "numbers", id="control-one-or-two"),
+]
+
+
+@pytest.mark.parametrize(("raw", "cleaned", "reason"), RECORDED_LISTS)
+def test_recorded_list_outputs(raw: str, cleaned: str, reason: str) -> None:
+    assert check(raw, cleaned).reason == reason
+
+
+LIST_RAW = "Number 1, buy 2 cartons of milk. Number 2, call the bank. Number 3, do not pay the $40 bill."
+
+
+@pytest.mark.parametrize(
+    ("cleaned", "reason"),
+    [
+        pytest.param("1. Buy 2 cartons of milk.\n2. Call the bank.\n3. Do not pay the $40 bill.", "ok", id="ok"),
+        pytest.param("1. Buy 3 cartons of milk.\n2. Call the bank.\n3. Do not pay the $40 bill.", "numbers",
+                     id="number-in-item-changed"),
+        pytest.param("1. Buy cartons of milk.\n2. Call the bank.\n3. Do not pay the $40 bill.", "numbers",
+                     id="number-in-item-dropped"),
+        pytest.param("1. Buy 2 cartons of milk.\n2. Call the bank.\n3. Pay the $40 bill.", "negation",
+                     id="not-dropped"),
+        pytest.param("1. Buy 2 cartons of milk.\n2. Call the bank.", "numbers", id="last-item-and-its-number-gone"),
+    ],
+)
+def test_lists_stay_strict_about_content(cleaned: str, reason: str) -> None:
+    assert check(LIST_RAW, cleaned).reason == reason
+
+
+def test_marker_numbers_are_only_dropped_for_a_list() -> None:
+    raw = "Number 1, buy milk. Number 2, call the bank."
+    assert check(raw, "Buy milk. Call the bank.").reason == "numbers"

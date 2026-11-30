@@ -3,7 +3,8 @@ dictation bake-off. The vocabulary spellings it used to apply now live in the vo
 
 import pytest
 
-from lyssna.dictation.cleaners.rules import edit_distance, light_clean
+from lyssna.dictation.cleaners.guard import check
+from lyssna.dictation.cleaners.rules import edit_distance, format_lists, light_clean
 
 
 @pytest.mark.parametrize(
@@ -64,3 +65,86 @@ def test_edit_distance() -> None:
     assert edit_distance("kitten", "sitting") == 3
     assert edit_distance("", "abc") == 3
     assert edit_distance("same", "same") == 0
+
+
+# -- spoken lists (format_lists) ---------------------------------------------------------------
+
+# Transcripts as Parakeet writes them, after light_clean, and the list each becomes.
+SPOKEN_LISTS = [
+    pytest.param("Number 1, buy milk. Number 2, call the bank. Number 3, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", id="number-digits"),
+    pytest.param("Number one, buy milk. Number two, call the bank. Number three, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", id="number-words"),
+    pytest.param("First, buy milk. Second, call the bank. Third, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", id="ordinals"),
+    pytest.param("Firstly, buy milk. Secondly, call the bank.",
+                 "1. Buy milk.\n2. Call the bank.", id="ordinals-ly"),
+    pytest.param("One, buy milk. Two, call the bank. Three, book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", id="bare-words"),
+    pytest.param("1. Buy milk. 2. Call the bank. 3. Book the flights.",
+                 "1. Buy milk.\n2. Call the bank.\n3. Book the flights.", id="bare-digits-on-one-line"),
+    pytest.param("Bullet, buy milk. Bullet, call the bank. Bullet point, book the flights.",
+                 "- Buy milk.\n- Call the bank.\n- Book the flights.", id="bullets"),
+    pytest.param("Point one, the slides are late. Point two, the budget is over.",
+                 "1. The slides are late.\n2. The budget is over.", id="point-one"),
+    pytest.param("Point 1, the slides are late. Point 2, the budget is over.",
+                 "1. The slides are late.\n2. The budget is over.", id="point-digits"),
+    pytest.param("We need three things for the launch. Number one, the slides. Number two, the budget. "
+                 "Number three, the guest list.",
+                 "We need three things for the launch:\n1. The slides.\n2. The budget.\n3. The guest list.",
+                 id="lead-in"),
+    pytest.param("So for the trip, number one, passports. Number two, the tickets. Number three, the hotel booking.",
+                 "So for the trip:\n1. Passports.\n2. The tickets.\n3. The hotel booking.", id="lead-in-comma"),
+    pytest.param("Okay for the launch we need three things. First, the landing page copy. Second, the email "
+                 "sequence, and third, the pricing table.",
+                 "Okay for the launch we need three things:\n1. The landing page copy.\n2. The email sequence.\n"
+                 "3. The pricing table.", id="and-third"),
+    pytest.param("Two things. Number one, the invoice. Number two, the contract.",
+                 "Two things:\n1. The invoice.\n2. The contract.", id="two-items"),
+    pytest.param("Here is my plan. Number one, I want to finish the onboarding flow and get it reviewed by Sara "
+                 "before Wednesday. Number two, we should not ship the pricing change until legal signs off.",
+                 "Here is my plan:\n1. I want to finish the onboarding flow and get it reviewed by Sara before "
+                 "Wednesday.\n2. We should not ship the pricing change until legal signs off.", id="long-items"),
+    pytest.param("I have a few notes. Number one, the timeline is tight. Number two, we are missing a budget. "
+                 "Let me know what you think.",
+                 "I have a few notes:\n1. The timeline is tight.\n2. We are missing a budget.\n"
+                 "Let me know what you think.", id="mid-dictation"),
+    pytest.param("Number one, buy 2 cartons of milk. Number two, pay the $40 bill.",
+                 "1. Buy 2 cartons of milk.\n2. Pay the $40 bill.", id="numbers-inside-items-stay"),
+]
+
+# Texts that must stay sentences.
+NOT_LISTS = [
+    "I need milk, eggs and bread.",
+    "Number one priority is the budget.",
+    "She came first in the race.",
+    "Call me at one or two.",
+    "First, I went to the store, and then I went home.",
+    "I need a number 2 pencil for the test.",
+    "Number one priority is the budget. Number two priority is hiring.",
+    "Number 1 is the slides and number 2 is the budget.",
+    "Buy milk. Next, call the bank. Next, book the flights.",
+    "One, two, three, go.",
+    "First, second, third.",
+    "Number two, the budget. Number three, the guests.",
+    "Number one, the slides. Number three, the guests.",
+    "The budget is 1, 200 or so. 2, maybe.",
+    "We start at 10. Then lunch at 1. Then home.",
+    "1. Buy milk.\n2. Call the bank.",
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), SPOKEN_LISTS)
+def test_spoken_list_becomes_lines(text: str, expected: str) -> None:
+    assert format_lists(text) == expected
+
+
+@pytest.mark.parametrize("text", NOT_LISTS)
+def test_text_without_a_spoken_list_is_unchanged(text: str) -> None:
+    assert format_lists(text) == text
+
+
+@pytest.mark.parametrize(("text", "expected"), SPOKEN_LISTS)
+def test_rules_list_passes_the_guard(text: str, expected: str) -> None:
+    # The list only drops the spoken markers: the guard accepts it against what was said.
+    assert check(text, format_lists(light_clean(text))).ok
