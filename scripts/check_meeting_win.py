@@ -461,6 +461,64 @@ def set_default_output(device_id: str) -> None:
     _in_mta(switch)
 
 
+class Meters:
+    """Each output's peak meter (IAudioMeterInformation), read every 20 ms on a thread of its own:
+    the loudest peak each output showed since the last mark, to tell which one played."""
+
+    def __init__(self, ids: list[str]):
+        self.ids = ids
+        self.peaks: dict[str, float] = {i: 0.0 for i in ids}
+        self.phases: list[dict[str, float]] = []
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        import ctypes
+
+        from lyssna.win import sysaudio as s
+
+        owed = s._com_enter()
+        enumerator = s._enumerator()
+        meters = {}
+        try:
+            for i in self.ids:
+                device = ctypes.c_void_p()
+                s._ok(s._vcall(enumerator, 5, (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)), i,
+                               ctypes.byref(device)), "GetDevice")
+                meters[i] = s._out_ptr(device.value, s._DEVICE_ACTIVATE, "Activate(IAudioMeterInformation)",
+                                       (ctypes.POINTER(s._GUID), ctypes.c_uint32, ctypes.c_void_p),
+                                       ctypes.byref(s._guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")), s._CLSCTX_ALL, None)
+                s._release(device.value)
+            peak = ctypes.c_float()
+            while not self._stop.is_set():
+                for i, meter in meters.items():
+                    if s._vcall(meter, 3, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(peak)) == 0:
+                        with self._lock:
+                            self.peaks[i] = max(self.peaks[i], float(peak.value))
+                time.sleep(0.02)
+        finally:
+            for meter in meters.values():
+                s._release(meter)
+            s._release(enumerator)
+            if owed:
+                s._dll("ole32").CoUninitialize()
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def mark(self) -> None:
+        """Close a phase: keep its peaks, start the next from zero."""
+        with self._lock:
+            self.phases.append(dict(self.peaks))
+            self.peaks = {i: 0.0 for i in self.ids}
+
+    def stop(self) -> None:
+        self.mark()
+        self._stop.set()
+        self._thread.join(5)
+
+
 def check_device_change(report: Report, player: Player, tones_wav: Path, ref16: np.ndarray) -> None:
     c = report.check("the computer's sound goes on when the default output changes mid-recording")
     try:
@@ -473,19 +531,24 @@ def check_device_change(report: Report, player: Player, tones_wav: Path, ref16: 
         c.must_pass = False
         report.done(c, None, f"only one output ({len(ids)}): nothing to switch to")
         return
-    plays: list[str] = []
+    new = others[0]
+    notes: list[str] = []
+    switched_at: list[float] = []
+    meters = Meters([default, new])
+    meters.start()
 
     def play() -> float:
         started = player.play(tones_wav)
-        set_default_output(others[0])
+        set_default_output(new)
+        switched_at.append(time.time())
+        meters.mark()
         time.sleep(0.5)
         _, now = outputs()
-        plays.append(f"default output after the switch: {'the other one' if now == others[0] else 'unchanged'}")
+        notes.append(f"default output after the switch: {'the new one' if now == new else 'unchanged'}")
         try:
             player.play(tones_wav)
-            plays.append("the second play went to the new default output")
         except RuntimeError as e:
-            plays.append(f"the player could not play on the new default output: {e}")
+            notes.append(f"the player could not play on the new default output: {e}")
         finally:
             set_default_output(default)
         return started
@@ -493,17 +556,25 @@ def check_device_change(report: Report, player: Player, tones_wav: Path, ref16: 
     try:
         got = capture(play)
     except Exception as e:
+        meters.stop()
         report.done(c, False, f"{type(e).__name__}: {e}")
         return
+    meters.stop()
     track = to16k(got["samples"], int(got["rate"]))
-    first, corr1 = locate(track, ref16)
-    after = first + len(ref16) if first >= 0 else 0
-    second, corr2 = locate(track[after:], ref16)
-    ok = corr1 >= 0.8 and corr2 >= 0.8 and not got["lost"] and abs(len(track) / 16000 - got["wall"]) < 0.5
+    cut = int((switched_at[0] - got["opened"]) * 16000) if switched_at else len(track) // 2
+    first, corr1 = locate(track[:cut], ref16)
+    second, corr2 = locate(track[cut:], ref16)
+    before, after = meters.phases[0], meters.phases[1]
+    moved = before[default] > 0.1 and after[new] > 0.1  # the meters say the second play went to the new output
+    ok = corr1 >= 0.8 and corr2 >= 0.8 and moved and not got["lost"] and abs(len(track) / 16000 - got["wall"]) < 0.5
     report.facts["device_change"] = {"first": round(corr1, 4), "second": round(corr2, 4), "lost": got["lost"],
+                                     "meters_before": before, "meters_after": after,
                                      "track_s": round(len(track) / 16000, 2), "wall_s": round(got["wall"], 2)}
-    report.done(c, ok, *plays, f"tones before the switch: correlation {corr1:.3f} at {first / 16000:.2f} s",
-                f"tones after the switch: correlation {corr2:.3f} at {(after + second) / 16000:.2f} s (both need 0.8)",
+    report.done(c, ok, *notes,
+                f"output peak meters before the switch: old {before[default]:.2f}, new {before[new]:.2f}; after: "
+                f"old {after[default]:.2f}, new {after[new]:.2f} (the second play must show on the new output)",
+                f"tones before the switch: correlation {corr1:.3f} at {first / 16000:.2f} s",
+                f"tones after the switch: correlation {corr2:.3f} at {(cut + second) / 16000:.2f} s (both need 0.8)",
                 f"track {len(track) / 16000:.2f} s for {got['wall']:.2f} s of wall time; lost: {got['lost']}")
 
 
