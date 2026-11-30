@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0
+
+- Meeting notes. Lyssna records a meeting and writes down who said what. It
+  records your microphone and the computer's sound on your own computer, so
+  no bot joins the call. Start and stop with Control-Option-M on a Mac or
+  Ctrl+Alt+M on Windows, or with Start Meeting in the menu. The transcript is
+  written on your computer, and Meetings… in the menu opens it. When a call
+  app uses the microphone, Lyssna asks if you want to record the call.
+  Recording the computer's sound needs macOS 14.2 or later, or Windows 10
+  version 2004 or later.
+- Themes. Choose Orange, Pink, Green, Yellow or Classic under Theme in the
+  menu. Classic is the look Lyssna had before.
+- One window. Dictations, meetings and the dictionary are now in one window,
+  with a switch at the top.
+- Setup has a Meetings tab, with the microphone, the computer's sound, the
+  speech models and the meeting shortcut.
+- The play button also appears for text you select in a meeting transcript.
+- When the player is docked at the edge of the screen, it is a plain bar that
+  fills up as Lyssna reads.
+- The support line in History now reads "Lyssna is free and maintained by one
+  person."
+
 ## 0.4.1
 
 - On the Mac, the pill, the play button and the messages stay on every
