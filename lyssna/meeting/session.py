@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import config
 from . import process as process_mod
 from . import store as store_mod
 from .capture import ME, OTHERS, CaptureError
@@ -40,8 +41,25 @@ log = logging.getLogger("lyssna.meeting.session")
 TICK = 0.1           # seconds between status updates while recording
 SAVE_EVERY = 10.0    # seconds between saves of the running length, for a crash
 
-SILENT = "Stopped after 10 minutes of silence."
-LIMIT = "Stopped at the 3 hour limit."
+
+def _amount(value: float, unit: str) -> str:
+    """`value` `unit`s in words: "1 hour", "3 hours", "1.5 hours"."""
+    number = round(float(value), 2)
+    return f"{number:g} {unit}" if number == 1 else f"{number:g} {unit}s"
+
+
+def silent_message(minutes: float) -> str:
+    """Why a recording stopped by itself after `minutes` with nobody talking ([meeting] silence_minutes)."""
+    return f"Stopped after {_amount(minutes, 'minute')} of silence."
+
+
+def limit_message(hours: float) -> str:
+    """Why a recording stopped by itself at its length limit of `hours` ([meeting] max_hours)."""
+    return f"Stopped at the limit of {_amount(hours, 'hour')}."
+
+
+SILENT = silent_message(config.DEFAULTS["meeting"]["silence_minutes"])  # with the default settings
+LIMIT = limit_message(config.DEFAULTS["meeting"]["max_hours"])
 MIC_LOST = "The microphone stopped, so the meeting was stopped."
 SOUND_LOST = "Lyssna can't hear the computer's sound. The microphone is still recording."
 NOBODY = "Nobody was heard in this meeting."
@@ -74,6 +92,23 @@ def _timer(delay: float, fn: Callable[[], None]) -> threading.Timer:
     t.daemon = True
     t.start()
     return t
+
+
+def _silence_said(capture) -> str:
+    """SILENT with the capture's own silence time (its silence_seconds), SILENT itself when it
+    does not say."""
+    seconds = getattr(capture, "silence_seconds", None)
+    if not isinstance(seconds, (int, float)) or not 0 < seconds < float("inf"):
+        return SILENT
+    return silent_message(seconds / 60.0)
+
+
+def _limit_said(capture) -> str:
+    """LIMIT with the capture's own length limit (its max_seconds), LIMIT itself when it does not say."""
+    seconds = getattr(capture, "max_seconds", None)
+    if not isinstance(seconds, (int, float)) or not 0 < seconds < float("inf"):
+        return LIMIT
+    return limit_message(seconds / 3600.0)
 
 
 def _default_processor(folder: Path, progress: Callable[[float], None], cancel: Callable[[], bool]) -> list[dict]:
@@ -241,8 +276,10 @@ class MeetingSession:
         try:
             meeting = self.store.create(title)
             folder = self.store.folder(meeting.id)
-            capture = self.capture_factory(folder, on_lost=self._lost, on_silence=lambda: self.stop(SILENT),
-                                           on_limit=lambda: self.stop(LIMIT))
+            # The messages say the capture's own limits, the ones the config set.
+            capture = self.capture_factory(folder, on_lost=self._lost,
+                                           on_silence=lambda: self.stop(_silence_said(capture)),
+                                           on_limit=lambda: self.stop(_limit_said(capture)))
             capture.start()
         except Exception as e:
             log.warning("meeting did not start: %s", type(e).__name__)

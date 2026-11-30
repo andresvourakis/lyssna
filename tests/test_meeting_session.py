@@ -207,6 +207,34 @@ def test_the_length_limit_stops_it(make):
     assert any(x.message == session_mod.LIMIT for x in seen)
 
 
+def test_the_stop_messages_say_the_configured_limits_in_words():
+    assert session_mod.silent_message(1) == "Stopped after 1 minute of silence."
+    assert session_mod.silent_message(10) == "Stopped after 10 minutes of silence."
+    assert session_mod.limit_message(1) == "Stopped at the limit of 1 hour."
+    assert session_mod.limit_message(3) == "Stopped at the limit of 3 hours."
+    assert session_mod.limit_message(1.5) == "Stopped at the limit of 1.5 hours."
+    assert session_mod.SILENT == session_mod.silent_message(10) and session_mod.LIMIT == session_mod.limit_message(3)
+
+
+@pytest.mark.parametrize(("silence", "longest", "silent", "limit"), [
+    (60.0, 3600.0, "Stopped after 1 minute of silence.", "Stopped at the limit of 1 hour."),
+    (1200.0, 4 * 3600.0, "Stopped after 20 minutes of silence.", "Stopped at the limit of 4 hours."),
+])
+def test_stopping_by_itself_says_the_captures_own_limits(make, silence, longest, silent, limit):
+    for trigger, said in (("on_silence", silent), ("on_limit", limit)):
+        factory = Factory()
+        s = make(factory)
+        seen = []
+        s.subscribe(seen.append)
+        s.start()
+        assert recording(s)
+        cap = factory.made[0]
+        cap.silence_seconds, cap.max_seconds = silence, longest
+        getattr(cap, trigger)()
+        assert wait_for(lambda s=s: s.state == "done")
+        assert any(x.message == said for x in seen), (trigger, [x.message for x in seen])
+
+
 def test_a_lost_computer_sound_keeps_recording_and_a_lost_microphone_stops(make):
     factory = Factory()
     s = make(factory)
