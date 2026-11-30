@@ -56,7 +56,6 @@ HOTKEY_ACTIONS = ("speak", "pause", "stop", "next", "prev", "faster", "slower", 
 DICTATION_PIECES = ("mic", "insert", "field_probe", "pushtotalk")  # the host modules dictation needs
 SCREEN_SETTLE_MS = 300  # screen signals come in bursts; re-place once they stop
 SIGNAL_POLL_MS = 250  # how often Python gets to run, so Ctrl+C is seen while Qt waits
-MEETINGS_MISSING = "The Meetings window is not in this version yet."
 
 
 # PySide6 and the Qt interface are imported where they are used, not at the top: host imports
@@ -173,9 +172,9 @@ class LyssnaApp:
         self.setup_window = None
         self.tray.on_setup = self.show_setup
         self.tray.on_setup_dictation = lambda engine: self.show_setup(dictation=engine)
-        self.history_window = None
-        self.tray.on_history = self.show_history
-        self.meetings_window = None
+        # One window for dictations, meetings and the dictionary (ui/library_window.py)
+        self.library_window = None
+        self.tray.on_history = self.show_dictations
         self.tray.on_meetings = self.show_meetings
         self.whats_new_window = None
         self.tray.on_whats_new = self.show_whats_new
@@ -325,33 +324,42 @@ class LyssnaApp:
         action = (MEETING_OPEN, lambda: self.show_meetings(meeting_id)) if meeting_id else ("", None)
         self.ctl.toast(Notice(text, action[0], action[1], seconds=seconds))
 
+    def _library(self):
+        """The one window for dictations, meetings and the dictionary, made on first use, on the
+        shared stores (the history, the vocabulary and the meetings), opening on the section
+        used last (ui.history_section)."""
+        if self.library_window is None:
+            from .meeting import store as meeting_store
+            from .ui.library_window import LibraryWindow
+
+            self.library_window = LibraryWindow(meetings=meeting_store.shared(), progress=self._meeting_progress,
+                                                on_start=self.ctl.meeting_start, section=self.ctl.history_section(),
+                                                on_section=self.ctl.save_history_section)
+            self.library_window.ctl = self.ctl
+        return self.library_window
+
     def show_history(self) -> None:
-        """The dictation history and the dictionary, made on first use. It reads the shared
-        history store and vocabulary (lyssna.dictation.history and .vocabulary), as the Mac's does."""
-        from .ui.history_window import HistoryWindow
-
-        if self.history_window is None:
-            self.history_window = HistoryWindow()
-            self.history_window.ctl = self.ctl
-        self.history_window.show()
-
-    def show_meetings(self, meeting_id: str = "") -> None:
-        """The Meetings window on the shared meetings store, made on first use; with a
-        meeting_id (Open on the "Transcript ready" toast), that meeting is shown."""
-        try:
-            from .ui.meetings_window import MeetingsWindow
-        except ImportError:  # built in its own step; until it lands the menu row says so
-            log.warning("the Meetings window is not in this build yet")
-            self.ctl.toast(Notice(MEETINGS_MISSING))
+        """The pill's History: the window on the section used last, or on Meetings while a
+        meeting is recorded or its transcript written (on that meeting)."""
+        st = self.ctl.meeting_status
+        if st.state in ("recording", "processing"):
+            self.show_meetings(st.meeting_id, active=True)
             return
-        from .meeting import store as meeting_store
+        self._library().show()
 
-        if self.meetings_window is None:
-            self.meetings_window = MeetingsWindow(meeting_store.shared(), progress=self._meeting_progress,
-                                                 on_start=self.ctl.meeting_start)
-        self.meetings_window.show()
-        if meeting_id:
-            self.meetings_window.show_meeting(meeting_id)
+    def show_dictations(self) -> None:
+        """History… in the menu: the window on Dictations."""
+        self._library().show("dictations")
+
+    def show_meetings(self, meeting_id: str = "", active: bool = False) -> None:
+        """Meetings… in the menu: the window on Meetings. With a meeting_id (Open on the
+        "Transcript ready" toast), that meeting is shown; with `active`, the one being recorded
+        or written."""
+        window = self._library()
+        if meeting_id or active:
+            window.show_meeting(meeting_id)
+        else:
+            window.show("meetings")
 
     def _meeting_progress(self, meeting_id: str) -> float | None:
         """How far the transcript of this meeting is (0..1), or None when it is not being written."""
@@ -761,7 +769,7 @@ class Demo:
         mp.tip = Tip()
         self.toast = Toast()
         self.setup_window = None
-        self.history_window = None
+        self.library_window = None
         self.step = 0
         self.timer = QTimer()
         self.timer.setInterval(self.STEP_MS)
@@ -779,13 +787,13 @@ class Demo:
         self.setup_window.show(engine, dictation)
 
     def show_history(self) -> None:
-        """The history window on the preview's store and dictionary, made in a fresh temporary
-        folder: never the user's dictations."""
-        from .ui.history_window import _preview_window
+        """The window on the preview's stores, made in a fresh temporary folder: never the
+        user's dictations or meetings."""
+        from .ui.library_window import _preview_window
 
-        if self.history_window is None:
-            self.history_window = _preview_window()
-        self.history_window.show()
+        if self.library_window is None:
+            self.library_window = _preview_window()
+        self.library_window.show()
 
     def _status(self, state: str, session: int, index: int = 3, position: float = 84.0) -> Status:
         return Status(state=state, index=index if state != "loading" else 0, total=9 if state != "loading" else 0,

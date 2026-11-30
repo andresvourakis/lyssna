@@ -1,24 +1,22 @@
-"""The History window, the twin of legacy/ui/history_window.py: what you dictated, and the
-dictionary Lyssna uses to spell names. The Mac file is the specification; this one draws the
-same window in Qt.
+"""The Dictations and Dictionary sections of the one window (library_window.py), the twins of
+the two tabs of legacy/ui/history_window.py: what you dictated, and the dictionary Lyssna uses
+to spell names. The Mac file is the specification for the rows; the window around them (the
+top bar with its switch and search, the footer) is the library window's.
 
-    History                                           (mark + serif headline)
-    1,204          18,930          412                 words this week, in total, dictations
-    Lyssna is free and made by one person. ♥ Support it   (past 1,000 words; see lyssna.support)
-    ( Dictations | Dictionary )                        one segmented control
-    Dictations: search, then the list grouped by day; each row copies, shows the original
-                transcript, takes a fix ("Fix a Word…", which teaches the dictionary) or goes;
-                a dictation that failed shows "Couldn't transcribe" with Retry and More
-                always visible, and a Retry that works turns it into a normal row (not pasted)
-    Dictionary: add a word, the words most used first, where each came from
-    Kept for 30 days on this Mac                 Clear History…
+    Dictations: a centred feed: one quiet line of totals, then the list grouped by day; each
+                row copies, shows the original transcript, takes a fix ("Fix a Word…", which
+                teaches the dictionary) or goes; a dictation that failed shows "Couldn't
+                transcribe" with Retry and More always visible, and a Retry that works turns
+                it into a normal row (not pasted). The window's search filters it.
+    Dictionary: in the same column, the field to add a word, then the words most used first,
+                where each came from. The window's search filters the words.
 
-It reads the history store and the vocabulary, both of which can change while it is open (a
-dictation lands, the edit watcher learns a word, `lyssna vocab` runs), so it polls their files
-twice a second while it is open and redraws only when something changed. A fix being typed is
-never swept away by such a change: the list is rebuilt once the fix is saved or cancelled.
+Both read stores that can change while the window is open (a dictation lands, the edit
+watcher learns a word, `lyssna vocab` runs), so the window polls them twice a second and they
+redraw only when something changed. A fix being typed is never swept away by such a change:
+the list is rebuilt once the fix is saved or cancelled.
 
-The list is a scroll area of one widget per row, at most ROW_CAP of them (Show Older adds the
+A list is a scroll area of one widget per row, at most ROW_CAP of them (Show Older adds the
 next ROW_CAP), as on the Mac. Why not a list view with a delegate: rows hold live controls (the
 hover icons, the fix field with Save and Cancel, Show Older), which a delegate can only fake,
 and the cap already bounds the count. What keeps hundreds of rows smooth is that a row is not
@@ -27,8 +25,9 @@ labels would lay out an HTML document per label on every resize), and only the t
 icons are child widgets. Qt paints only the rows in view.
 
 Wording that names the computer or its dictation key follows host.DEVICE and the configured
-key (menu.key_name), so a PC reads "on this PC". Every measurement, string and rule is
-layout/history.py's, shared with the Mac window. Dictated text is shown here and never logged."""
+key (menu.key_name), so a PC reads "on this PC". The rows' measurements and strings are
+layout/history.py's, shared with the Mac window; what the window adds is layout/library.py's.
+Dictated text is shown here and never logged."""
 
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ import math
 from collections.abc import Callable
 from datetime import datetime
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QCursor,
     QFont,
@@ -49,7 +48,7 @@ from PySide6.QtGui import (
     QTextCharFormat,
     QTextLayout,
 )
-from PySide6.QtWidgets import QFrame, QLineEdit, QMenu, QMessageBox, QScrollArea, QTextEdit, QWidget
+from PySide6.QtWidgets import QFrame, QLineEdit, QMenu, QScrollArea, QTextEdit, QWidget
 
 from .. import config, host, support
 from ..dictation import history as history_mod
@@ -58,33 +57,17 @@ from ..dictation.learn import find_corrections
 from ..menu import key_name
 from . import theme
 from .icons import draw_icon, icon_rect
-from .layout import mark as mark_layout
+from .layout import library as LB
 from .layout.history import (
     BUTTON_GAP,
     COPIED_FOR,
     EDIT_TO_BUTTONS,
     EMPTY_DICTIONARY,
-    EMPTY_MARK_ALPHA,
-    EMPTY_MARK_GAP,
-    EMPTY_MARK_H,
-    EMPTY_MAX_LINES,
-    EMPTY_SEARCH,
-    EMPTY_SIZE,
-    EMPTY_STEP,
-    EMPTY_W,
     FIELD_H,
     FIELD_PAD,
     FIELD_RADIUS,
     FIELD_SIZE,
-    FIELD_TO_LIST,
     FOCUS_ALPHA,
-    FOOTER_H,
-    FOOTER_SIZE,
-    HEAD_TO_STATS,
-    HEADER_ABOVE,
-    HEADER_ABOVE_FIRST,
-    HEADER_BELOW,
-    HEADER_SIZE,
     HEARD_GAP,
     HEARD_SIZE,
     ICON_BTN,
@@ -95,71 +78,54 @@ from .layout.history import (
     LABEL_INSET,
     LIST_BOTTOM,
     LIST_TOP,
-    MARK_GAP,
-    MARK_H,
-    MIN_H,
-    MIN_W,
     NOTE_GAP,
     NOTE_SIZE,
     NOTE_TOP,
     PILL_ABOVE,
-    POLL,
     RETRY,
     RETRYING,
     ROW_CAP,
     ROW_GAP,
     ROW_PAD_X,
     ROW_PAD_Y,
-    ROW_RADIUS,
     SEARCH_ICON,
-    SEARCH_ICON_GAP,
-    SEG_H,
-    SEG_INSET,
-    SEG_PAD,
-    SEG_SIZE,
-    SEG_SLIDE,
     SMALL_PILL_H,
     SOURCE_BADGE,
     SOURCE_SIZE,
     SOURCE_TO_ICON,
-    STAT_LABEL_SIZE,
-    STAT_SIZE,
-    STATS_TO_SUPPORT,
-    STATS_TO_TABS,
-    SUPPORT_GAP,
-    SUPPORT_SIZE,
-    TABS,
-    TABS_TO_FIELD,
     TERM_SIZE,
     TEXT_LINE_H,
     TEXT_LINES,
     TEXT_SIZE,
     TIME_SIZE,
     TIME_W,
-    TITLE_SIZE,
-    TOP,
-    H,
-    W,
     column,
     day_label,
-    ease_out,
-    empty_dictations,
     failed_text,
     figure,
     learned_text,
     retention_text,
 )
-from .layout.window import CENTRED
+from .library_parts import (  # noqa: F401  Item and menu_style are also read from here
+    DayHeader,
+    Item,
+    Note,
+    RuledCanvas,
+    Section,
+    menu_style,
+    paint_tint,
+    pop_up,
+    qt_menu,
+    scroll_bar_style,
+)
 from .mainthread import on_main
-from .mark import draw_mark
 from .widgets import IconButton, PillButton, rounded
-from .window import Hairline, Header, Label, LyssnaWindow, TextButton, css, ink_left, place, selection_style
+from .window import Label, css, selection_style
 
 log = logging.getLogger("lyssna.ui.history")
 
 SEARCH_ICON_BOX = 16.0  # the magnifier's box in the search field (the Mac's image view)
 ADD_MIN_W = 64.0        # the Add pill is never narrower than this
-
 
 # -- small pure helpers and the seams tests patch -------------------------------------------------
 
@@ -273,81 +239,6 @@ def _wrap(width: float) -> float:
 # -- controls -------------------------------------------------------------------------------------
 
 
-class Segments(QWidget):
-    """Two tabs in one track: a filled capsule marks the chosen one and slides to the other in
-    SEG_SLIDE seconds, easing out. `on_change(index)` runs when the user picks a tab."""
-
-    def __init__(self, titles: list[str], on_change: Callable[[int], None], parent: QWidget):
-        super().__init__(parent)
-        self.titles = titles
-        self.on_change = on_change
-        self.font_ = theme.ui_font(SEG_SIZE, "medium")
-        self.widths = [round(theme.text_width(t, self.font_)) + 2 * SEG_PAD for t in titles]
-        self.lefts = [sum(self.widths[:i]) for i in range(len(self.widths))]
-        self.selected = 0
-        self.pos_ = (self.lefts[0], self.widths[0])  # the capsule as drawn: (x, width)
-        self.anim: QVariantAnimation | None = None
-        self.setFixedSize(round(sum(self.widths)), round(SEG_H))
-        self.setAccessibleName(" | ".join(titles))
-
-    def select(self, index: int, animated: bool = True) -> None:
-        if index == self.selected and self.anim is None:
-            return
-        self.selected = index
-        target = (self.lefts[index], self.widths[index])
-        self._stop()
-        if not animated or not self.isVisible() or theme.reduce_motion():
-            self.pos_ = target
-            self.update()
-            return
-        start = self.pos_
-        anim = QVariantAnimation(self)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setDuration(round(SEG_SLIDE * 1000))
-
-        def step(t) -> None:
-            k = ease_out(float(t))
-            self.pos_ = (start[0] + (target[0] - start[0]) * k, start[1] + (target[1] - start[1]) * k)
-            self.update()
-
-        anim.valueChanged.connect(step)
-        anim.finished.connect(self._finished)
-        self.anim = anim
-        anim.start()
-
-    def _finished(self) -> None:
-        self.anim = None
-        self.pos_ = (self.lefts[self.selected], self.widths[self.selected])
-        self.update()
-
-    def _stop(self) -> None:
-        if self.anim is not None:
-            self.anim.stop()
-            self.anim = None
-
-    def mousePressEvent(self, ev) -> None:
-        x = ev.position().x()
-        for i, (left, w) in enumerate(zip(self.lefts, self.widths, strict=True)):
-            if left <= x < left + w and i != self.selected:
-                self.select(i)
-                self.on_change(i)
-                break
-        ev.accept()
-
-    def paintEvent(self, ev) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.fillPath(rounded(QRectF(self.rect()), SEG_H / 2), theme.fill_soft())
-        x, w = self.pos_
-        cap = QRectF(x + SEG_INSET, SEG_INSET, w - 2 * SEG_INSET, SEG_H - 2 * SEG_INSET)
-        p.fillPath(rounded(cap, cap.height() / 2), theme.content())
-        for i, title in enumerate(self.titles):
-            p.setPen(theme.surface() if i == self.selected else theme.content())
-            theme.draw_text(p, QRectF(self.lefts[i], 0, self.widths[i], SEG_H), Qt.AlignmentFlag.AlignCenter, title, self.font_)
-        p.end()
-
-
 class FieldBox(QWidget):
     """The filled, rounded backing of a text field, with a hairline while the field has focus,
     and optionally the magnifier at its left (the search field)."""
@@ -373,7 +264,7 @@ class FieldBox(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(rounded(r.adjusted(0.5, 0.5, -0.5, -0.5), FIELD_RADIUS - 0.5))
         if self.icon:
-            draw_icon(p, self.icon, icon_rect(FIELD_PAD + SEARCH_ICON_BOX / 2, FIELD_H / 2, SEARCH_ICON), theme.content_dim(),
+            draw_icon(p, self.icon, icon_rect(FIELD_PAD + SEARCH_ICON_BOX / 2, r.height() / 2, SEARCH_ICON), theme.content_dim(),
                       "regular")
         p.end()
 
@@ -508,15 +399,6 @@ class RowIcon(IconButton):
         self.update()
 
 
-def menu_style() -> str:
-    """The More menu in the brand colours: the system's menu highlight would take the blue accent."""
-    return (f"QMenu {{ background: {css(theme.surface())}; color: {css(theme.content())};"
-            f" border: 1px solid {css(theme.hairline())}; border-radius: 6px; padding: 4px; }}"
-            f" QMenu::item {{ padding: 4px 20px 4px 12px; border-radius: 4px; }}"
-            f" QMenu::item:selected {{ background: {css(theme.content(0.10))}; color: {css(theme.content())}; }}"
-            f" QMenu::item:disabled {{ color: {css(theme.content(0.30))}; }}")
-
-
 def _pill(title: str, parent: QWidget, clicked: Callable[[], None], primary: bool = False,
           height: float | None = None) -> PillButton:
     b = PillButton(title, parent, primary=primary, clicked=clicked, focusable=True)
@@ -531,30 +413,12 @@ def _pill(title: str, parent: QWidget, clicked: Callable[[], None], primary: boo
 # the margin), and its content starts ROW_PAD_X in, on the column's edge.
 
 
-class Item(QWidget):
-    kind = ""
-    # How far below its whole-pixel place the Mac's view of this item sits (a row above it may
-    # be a half point tall): what the item paints itself is moved down by it.
-    paint_dy = 0.0
-
-    def painter(self) -> QPainter:
-        """A painter on the item, moved to the Mac's fractional place (paint_dy)."""
-        p = QPainter(self)
-        p.translate(0.0, self.paint_dy)
-        return p
-
-    def layout_for(self, width: float, available: float = 0.0) -> float:
-        """Size the item for `width`; returns its height. `available` is the list's visible height."""
-        raise NotImplementedError
-
-    def texts(self) -> list[str]:
-        """The text it shows now, top to bottom (for tests and accessibility checks)."""
-        return []
-
-
 class Row(Item):
-    """A list row: a soft tint and its action icons while the cursor is over it, and a click
-    anywhere outside a button calls `on_click`."""
+    """A list row: the shared tint and its action icons while the cursor is over it, a hairline
+    to the next row otherwise, and a click anywhere outside a button calls `on_click`."""
+
+    ruled = True
+    rule_inset = ROW_PAD_X
 
     def __init__(self, parent: QWidget, on_click: Callable[[], None] | None = None):
         super().__init__(parent)
@@ -571,10 +435,13 @@ class Row(Item):
         super().leaveEvent(ev)
 
     def set_hover(self, on: bool) -> None:
+        changed = self.hovered != on
         self.hovered = on
         for view in self.hover_views:
             view.setVisible(on)
         self.update()
+        if changed:
+            self.rules_changed()
 
     def mousePressEvent(self, ev) -> None:
         if self.on_click is not None and ev.button() == Qt.MouseButton.LeftButton:
@@ -590,81 +457,52 @@ class Row(Item):
         super().mouseReleaseEvent(ev)
 
     def paint_hover(self, p: QPainter) -> None:
-        if self.hovered:
-            p.fillPath(rounded(QRectF(self.rect()), ROW_RADIUS), theme.fill_soft())
+        paint_tint(p, QRectF(self.rect()), False, self.hovered)
 
 
-class DayHeader(Item):
-    kind = "header"
+class StatsStrip(Item):
+    """The dictations' totals as one quiet line at the top of the feed: "1,204 words this week ·
+    18,930 words in total · 412 dictations", the numbers in the text colour, the rest dim."""
 
-    def __init__(self, parent: QWidget, text: str, first: bool):
+    kind = "stats"
+
+    def __init__(self, parent: QWidget, values: tuple[int, int, int]):
         super().__init__(parent)
-        self.text = text
-        self.top = HEADER_ABOVE_FIRST if first else HEADER_ABOVE - ROW_GAP
-        self.label = _Text(text, theme.ui_font(HEADER_SIZE, "semibold"), theme.content_dim)
+        self.number_font = theme.digits_font(LB.STATS_SIZE, "semibold")
+        self.caption_font = theme.ui_font(LB.STATS_SIZE)
+        self.values: list[str] = []
+        self.set_values(values)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
+    def set_values(self, values: tuple[int, int, int]) -> None:
+        self.values = [figure(v) for v in values]
+        self.setAccessibleName(", ".join(self.texts()))
+        self.update()
+
     def layout_for(self, width: float, available: float = 0.0) -> float:
-        h = self.label.height(100_000)
-        height = self.top + h + HEADER_BELOW
-        self.resize(round(width), round(height))
-        return height
+        h = LB.DAY_ABOVE_FIRST + math.ceil(QFontMetricsF(self.caption_font).height())
+        self.resize(round(width), round(h))
+        return h
 
     def texts(self) -> list[str]:
-        return [self.text]
+        return [f"{v} {c}" for v, c in zip(self.values, LB.STATS_CAPTIONS, strict=True)]
 
     def paintEvent(self, ev) -> None:
         p = self.painter()
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        self.label.paint(p, ROW_PAD_X, self.top, 100_000)
-        p.end()
-
-
-class Note(Item):
-    """A calm line, under a faint mark, in the middle of an empty list."""
-
-    kind = "empty"
-
-    def __init__(self, parent: QWidget, text: str):
-        super().__init__(parent)
-        self.text = text
-        self.label = _Text(text, theme.ui_font(EMPTY_SIZE), theme.content_dim, center=True)
-        self.mark_w = round(EMPTY_MARK_H * mark_layout.MARK_W / mark_layout.MARK_H)
-        self.mark_rect = QRectF()
-        self.text_rect = QRectF()
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-    def layout_for(self, width: float, available: float = 0.0) -> float:
-        # Balanced lines: as wide as the text needs to split evenly, never a lone last word.
-        limit = _wrap(min(width - 2 * ROW_PAD_X, EMPTY_W))
-        natural = self.label.natural_width() + 1
-        one_line = self.label.height(100_000)
-        lines = max(1, int(-(-natural // limit)))
-        while True:
-            w = min(limit, natural / lines)
-            h = self.label.height(w)
-            while h > lines * one_line + 1 and w < limit:  # word breaks pushed a word down
-                w = min(limit, w + EMPTY_STEP)
-                h = self.label.height(w)
-            if h <= lines * one_line + 1 or lines >= EMPTY_MAX_LINES:
-                break
-            lines += 1
-        block = EMPTY_MARK_H + EMPTY_MARK_GAP + h
-        height = max(available, block + 2 * PILL_ABOVE)
-        top = round((height - block) / 2)
-        self.mark_rect = QRectF(round((width - self.mark_w) / 2), top, self.mark_w, EMPTY_MARK_H)
-        self.text_rect = QRectF((width - w) / 2, top + EMPTY_MARK_H + EMPTY_MARK_GAP, w, h)
-        self.resize(round(width), round(height))
-        return height
-
-    def texts(self) -> list[str]:
-        return [self.text]
-
-    def paintEvent(self, ev) -> None:
-        p = self.painter()
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        draw_mark(p, self.mark_rect, theme.content(EMPTY_MARK_ALPHA))
-        self.label.paint(p, self.text_rect.x(), self.text_rect.y(), self.text_rect.width())
+        baseline = LB.DAY_ABOVE_FIRST + QFontMetricsF(self.caption_font).ascent()
+        x = float(ROW_PAD_X)
+        for i, (value, caption) in enumerate(zip(self.values, LB.STATS_CAPTIONS, strict=True)):
+            if i:
+                p.setPen(theme.content_dim())
+                theme.draw_text_at(p, x, baseline, LB.STATS_SEP, self.caption_font)
+                x += theme.text_width(LB.STATS_SEP, self.caption_font)
+            p.setPen(theme.content())
+            theme.draw_text_at(p, x, baseline, value, self.number_font)
+            x += theme.text_width(value + " ", self.number_font)
+            p.setPen(theme.content_dim())
+            theme.draw_text_at(p, x, baseline, caption, self.caption_font)
+            x += theme.text_width(caption, self.caption_font)
         p.end()
 
 
@@ -691,7 +529,7 @@ class PillItem(Item):
 class DictationRow(Row):
     kind = "dictation"
 
-    def __init__(self, parent: QWidget, owner: HistoryWindow, entry: history_mod.Entry):
+    def __init__(self, parent: QWidget, owner: DictationsSection, entry: history_mod.Entry):
         self.editing = owner._editing == entry.id
         super().__init__(parent, None if self.editing else (lambda: owner._toggle_expanded(entry.id)))
         self.owner = owner
@@ -725,6 +563,10 @@ class DictationRow(Row):
         self.text_w = 0.0
         self.text_h = 0.0
         self.original_y = self.learned_y = 0.0
+
+    def contextMenuEvent(self, ev) -> None:
+        ev.accept()
+        self.owner.more_menu(self.entry_id, at=ev.globalPos())
 
     def layout_for(self, width: float, available: float = 0.0) -> float:
         text_x = self.text_x
@@ -804,7 +646,7 @@ class FailedRow(Row):
 
     kind = "dictation"
 
-    def __init__(self, parent: QWidget, owner: HistoryWindow, entry: history_mod.Entry):
+    def __init__(self, parent: QWidget, owner: DictationsSection, entry: history_mod.Entry):
         super().__init__(parent)
         self.owner = owner
         self.entry = entry
@@ -821,6 +663,10 @@ class FailedRow(Row):
 
         self.text_x = ROW_PAD_X + TIME_W
         self.text_w = 0.0
+
+    def contextMenuEvent(self, ev) -> None:
+        ev.accept()
+        self.owner.more_menu(self.entry_id, at=ev.globalPos())
 
     def layout_for(self, width: float, available: float = 0.0) -> float:
         top = ROW_PAD_Y
@@ -850,7 +696,7 @@ class FailedRow(Row):
 class TermRow(Row):
     kind = "term"
 
-    def __init__(self, parent: QWidget, owner: HistoryWindow, entry: vocabulary_mod.Entry):
+    def __init__(self, parent: QWidget, owner: DictionarySection, entry: vocabulary_mod.Entry):
         super().__init__(parent)
         self.entry = entry
         self.term = entry.term
@@ -904,28 +750,88 @@ class TermRow(Row):
         p.end()
 
 
-# -- the window ---------------------------------------------------------------------------------
+# -- the sections -------------------------------------------------------------------------------
 
 
-class HistoryWindow(LyssnaWindow):
-    """The app sets `ctl` after construction, then calls show(). `store`, `vocabulary` and
-    `now` are the shared history, the shared dictionary and the clock unless a test sets them."""
+class FeedSection(Section):
+    """A section that is one centred column of rows in a scroll area (Dictations, Dictionary).
+    The scroll area spans the section's full width, so the bar lies over the right margin
+    instead of pushing the column left; the column stops growing past layout/history's WIDE."""
 
-    def __init__(self):
-        super().__init__("Lyssna History")
-        self.setWindowFlag(Qt.WindowType.WindowMinMaxButtonsHint, True)  # resizable, and it minimises as on the Mac
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.items: list[Item] = []
+        self._menu: QMenu | None = None
+
+    def _make_scroll(self) -> None:
+        self.scroll = QScrollArea(self)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll.setWidgetResizable(False)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.doc = RuledCanvas(ROW_GAP)
+        self.scroll.setWidget(self.doc)
+        self.doc.setAutoFillBackground(False)  # setWidget turned it on; the window's surface shows through
+
+    def restyle(self) -> None:
+        if self.built:
+            self.scroll.verticalScrollBar().setStyleSheet(scroll_bar_style())
+
+    def _replace_items(self, items: list[Item]) -> None:
+        for item in self.items:
+            item.hide()
+            item.deleteLater()  # never at once: the click that asked for this may still be running in it
+        self.items = items
+        for item in self.items:
+            item.show()
+
+    def _layout_list(self) -> None:
+        width = float(self.scroll.width())
+        visible = float(self.scroll.height())
+        x0, inner = column(width)
+        row_w = inner + 2 * ROW_PAD_X
+        leads = self.items and self.items[0].kind in ("header", "empty", "stats")
+        y = 0.0 if leads else LIST_TOP
+        for item in self.items:
+            if isinstance(item, Note):  # in the middle of the section, as every section's empty state
+                item.mid = self.height() / 2 - self.scroll.y() - y
+            h = item.layout_for(row_w, visible if item.kind == "empty" else 0.0)
+            item.move(round(x0 - ROW_PAD_X), round(y))
+            item.paint_dy = y - round(y)
+            y += h + (ROW_GAP if item.ruled else 0.0)
+        if not (self.items and self.items[-1].kind == "empty"):
+            y += LIST_BOTTOM
+        self.doc.resize(round(width), round(max(y, visible)))
+        self.doc.items = self.items
+        self.doc.refresh()
+
+    def _sync_hover(self) -> None:
+        """Light the row under a still cursor (new rows hear no enter event until it moves)."""
+        if not self.isVisible():
+            return
+        pos = self.doc.mapFromGlobal(QCursor.pos())
+        for item in self.items:
+            if isinstance(item, Row):
+                item.set_hover(item.geometry().contains(pos))
+
+
+class DictationsSection(FeedSection):
+    """`store`, `vocabulary` and `now` are the shared history, the shared dictionary and the
+    clock unless a test sets them; the window sets `ctl` (the retry and the dictation key)."""
+
+    name = "dictations"
+
+    def __init__(self, parent: QWidget | None = None, *, store: history_mod.HistoryStore | None = None,
+                 vocabulary: vocabulary_mod.Vocabulary | None = None, now: Callable[[], datetime] | None = None):
+        super().__init__(parent)
         self.ctl = None
-        self.store: history_mod.HistoryStore | None = None
-        self.vocabulary: vocabulary_mod.Vocabulary | None = None
-        self.now: Callable[[], datetime] = lambda: datetime.now().astimezone()
-        self.built = False
-        self._timer = QTimer(self)
-        self._timer.setInterval(round(POLL * 1000))
-        self._timer.timeout.connect(self.tick)
+        self.store = store
+        self.vocabulary = vocabulary
+        self.now: Callable[[], datetime] = now or (lambda: datetime.now().astimezone())
         self._stamps = None
         self._dirty = False          # something changed while a fix was being typed
-        self._tab = "dictations"
-        self._query = ""
         self._cap = ROW_CAP
         self._expanded: set[str] = set()
         self._originals: set[str] = set()
@@ -933,10 +839,9 @@ class HistoryWindow(LyssnaWindow):
         self._editing: str | None = None
         self._edit_text: str | None = None
         self._retrying: set[str] = set()   # failed entries whose retry is running; kept across a close
-        self._add_note = ""
-        self._support_shown = False
-        self._menu: QMenu | None = None
-        self.items: list[Item] = []
+        self.stats: tuple[int, int, int] = (0, 0, 0)  # words this week, words in total, dictations
+        self.support_shown = False   # the footer's heart link: once the totals are worth a look
+        self.has_entries = False     # Clear History… has something to clear
 
     def _store(self) -> history_mod.HistoryStore:
         return self.store or history_mod.shared()
@@ -950,160 +855,68 @@ class HistoryWindow(LyssnaWindow):
         hotkey = (cfg.get("dictation") or {}).get("hotkey") or config.DEFAULTS["dictation"]["hotkey"]
         return key_name(str(hotkey))
 
-    # -- showing -------------------------------------------------------------------------
+    def _build(self) -> None:
+        self._make_scroll()
+        self.restyle()
 
-    def show(self) -> None:
-        """Bring the window up (building it the first time), fresh from the store."""
-        self.prepare()
-        if not self.isVisible():
-            self.place_on_screen(CENTRED)  # centred on the screen under the mouse, as the Mac window opens
-        self.setVisible(True)
-        self.raise_()
-        self.activateWindow()
-        self._timer.start()
+    def restyle(self) -> None:
+        super().restyle()
+        for item in self.items:
+            if isinstance(item, DictationRow) and item.edit_field is not None:
+                item.edit_field.restyle()
 
-    def prepare(self) -> None:
-        """Build the window if needed and fill it from the store, without putting it on screen."""
-        if not self.built:
-            self._build()
-        self._refresh(force=True)
-
-    def closeEvent(self, ev) -> None:
-        """Closing forgets what was open in the list (the Mac's windowWillClose_)."""
-        self._timer.stop()
+    def closing(self) -> None:
+        """Closing the window forgets what was open in the list (the Mac's windowWillClose_)."""
         self._editing = self._edit_text = None
         self._learned.clear()
         self._originals.clear()
         self._expanded.clear()
-        self._add_note = ""
         self._cap = ROW_CAP
-        super().closeEvent(ev)
 
-    def resizeEvent(self, ev) -> None:
-        super().resizeEvent(ev)
-        self._layout()
-
-    def tick(self) -> None:
-        self._refresh()
-
-    # -- building ------------------------------------------------------------------------
-
-    def _build(self) -> None:
-        self.built = True
-        self.setMinimumSize(round(MIN_W), round(MIN_H))
-        self.resize(round(W), round(H))
-
-        self.heading = Header("History", self, mark_h=MARK_H, title_size=TITLE_SIZE, mark_gap=MARK_GAP)
-        self.title = self.heading.title
-
-        self.stat_numbers: list[Label] = []
-        self.stat_labels: list[Label] = []
-        for caption in ("words this week", "words in total", "dictations"):
-            self.stat_numbers.append(Label("0", self, font=theme.digits_font(STAT_SIZE, "semibold")))
-            self.stat_labels.append(Label(caption, self, size=STAT_LABEL_SIZE, color=theme.content_dim))
-
-        # Under the totals, once they are worth a look: one quiet sentence and its link.
-        self.support_label = Label(support.HISTORY_LINE, self, size=SUPPORT_SIZE, color=theme.content_dim)
-        self.support_button = TextButton(support.HISTORY_ACTION, self, size=SUPPORT_SIZE, link=True, symbol=support.SYMBOL,
-                                         clicked=self.open_support)
-
-        self.tabs = Segments(["Dictations", "Dictionary"], lambda i: self.select_tab(TABS[i]), self)
-
-        # Dictations: the search field.
-        self.search_box = FieldBox(self, icon="magnifyingglass")
-        self.search_field = LineField("Search", self.search_box)
-        self.search_field.textChanged.connect(self._search_changed)
-
-        # Dictionary: the add row.
-        self.add_box = FieldBox(self)
-        self.add_field = LineField("Add a word or name", self.add_box)
-        self.add_field.returnPressed.connect(self.add_term)
-        self.add_button = _pill("Add", self, self.add_term, primary=True, height=FIELD_H)
-        self.add_note_label = Label("", self, size=NOTE_SIZE, color=theme.content_dim)
-
-        self.sep_top = Hairline(self)
-
-        self.scroll = QScrollArea(self)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scroll.setWidgetResizable(False)
-        self.scroll.viewport().setAutoFillBackground(False)
-        self.doc = QWidget()
-        self.scroll.setWidget(self.doc)
-        self.doc.setAutoFillBackground(False)  # setWidget turned it on; the window's surface shows through
-
-        self.sep_bottom = Hairline(self)
-        self.retention = Label("", self, size=FOOTER_SIZE, color=theme.content_dim)
-        # Regular weight, like the retention line beside it.
-        self.clear_button = TextButton("Clear History…", self, size=FOOTER_SIZE, weight="regular", clicked=self.clear_history)
-        self.restyle()
-
-    def restyle(self) -> None:
-        if not self.built:
-            return
-        for field in (self.search_field, self.add_field):
-            field.restyle()
-        for item in self.items:
-            if isinstance(item, DictationRow) and item.edit_field is not None:
-                item.edit_field.restyle()
-        # A thin bar over the right margin; the list is laid out for the full width, so the
-        # column does not shift when the bar comes and goes (the Mac's overlay scroller).
-        self.scroll.verticalScrollBar().setStyleSheet(
-            f"QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px 2px 2px 0; }}"
-            f" QScrollBar::handle:vertical {{ background: {css(theme.content(0.25))}; border-radius: 3px; min-height: 24px; }}"
-            f" QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}"
-            f" QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}")
+    def footer_text(self) -> str:
+        return retention_text(self._store().days(), host.DEVICE)
 
     # -- state ---------------------------------------------------------------------------
 
-    def _vocab_stamp(self):
-        try:
-            st = self._vocab().path.stat()
-        except OSError:
-            return None
-        return st.st_mtime_ns, st.st_size
-
     def _current_stamps(self):
         store = self._store()
-        return store.stamp(), self._vocab_stamp(), store.days()
+        return store.stamp(), store.days()
 
     def _refresh(self, force: bool = False) -> None:
-        """Redraw when the store, the dictionary or the retention setting changed (or always,
-        with force). A fix being typed is not swept away by a change elsewhere: the list is
-        rebuilt once it is saved or cancelled."""
+        """Redraw when the store or the retention setting changed (or always, with force). A fix
+        being typed is not swept away by a change elsewhere: the list is rebuilt once it is
+        saved or cancelled."""
         if not self.built:
             return
         stamps = self._current_stamps()
         if not force and stamps == self._stamps:
             return
-        self._update_header()
+        self._update_stats()
         if force or self._editing is None:
             self._rebuild_list()
         else:
             self._dirty = True
             self._layout()  # the new totals, around the fix in progress
         self._stamps = self._current_stamps()  # reading may have trimmed old entries
+        self.on_change()
 
-    def _update_header(self) -> None:
+    def _update_stats(self) -> None:
         stats = self._store().stats()
-        values = (stats["words_this_week"], stats["words_total"], stats["dictations"])
-        for label, value in zip(self.stat_numbers, values, strict=True):
-            label.set_text(figure(value))
-        self.retention.set_text(retention_text(self._store().days(), host.DEVICE))
-        self._support_shown = support.in_history(stats["words_total"])
+        self.stats = (stats["words_this_week"], stats["words_total"], stats["dictations"])
+        self.support_shown = support.in_history(stats["words_total"])
+        strip = self._strip()
+        if strip is not None:
+            strip.set_values(self.stats)
+
+    def _strip(self) -> StatsStrip | None:
+        return next((i for i in self.items if isinstance(i, StatsStrip)), None)
 
     def _rebuild_list(self) -> None:
         if self._editing is not None:
             row = self._row(self._editing)
             if row is not None and row.edit_field is not None:
                 self._edit_text = row.edit_field.text()
-        for item in self.items:
-            item.hide()
-            item.deleteLater()  # never at once: the click that asked for this may still be running in it
-        self.items = self._dictation_items() if self._tab == "dictations" else self._dictionary_items()
-        for item in self.items:
-            item.show()
+        self._replace_items(self._items())
         self._dirty = False
         self._layout()
         if self._editing is not None:
@@ -1116,38 +929,32 @@ class HistoryWindow(LyssnaWindow):
                 field.setTextCursor(cursor)
         self._sync_hover()
 
-    def _sync_hover(self) -> None:
-        """Light the row under a still cursor (new rows hear no enter event until it moves)."""
-        if not self.isVisible():
-            return
-        pos = self.doc.mapFromGlobal(QCursor.pos())
-        for item in self.items:
-            if isinstance(item, Row):
-                item.set_hover(item.geometry().contains(pos))
-
-    def _dictation_items(self) -> list[Item]:
+    def _items(self) -> list[Item]:
         store = self._store()
-        entries = store.search(self._query)
-        has_any = bool(entries) or bool(self._query.strip() and store.entries())
-        self.clear_button.setEnabled(bool(store.entries()))
-        if not entries:
-            return [Note(self.doc, EMPTY_SEARCH if has_any else empty_dictations(self._key_name()))]
-        today = self.now().date()
+        searching = bool(self.query.strip())
+        entries = store.search(self.query)
+        self.has_entries = bool(store.entries())
         items: list[Item] = []
+        if not searching and self.stats[1] > 0:  # the totals, unless a search is narrowing the list
+            items.append(StatsStrip(self.doc, self.stats))
+        if not entries:
+            if searching and self.has_entries:
+                items.append(Note(self.doc, LB.NO_MATCH[self.name]))
+            else:
+                items.append(Note(self.doc, LB.EMPTY_DICTATIONS_TITLE, LB.empty_dictations_line(self._key_name())))
+            return items
+        today = self.now().date()
         last_day = None
         for entry in entries[: self._cap]:
             day = entry.when().date()
             if day != last_day:
-                items.append(DayHeader(self.doc, day_label(day, today), first=last_day is None))
+                items.append(DayHeader(self.doc, day_label(day, today), first=not items, inset=ROW_PAD_X,
+                                           gap=ROW_GAP if items and items[-1].ruled else 0.0))
                 last_day = day
             items.append(FailedRow(self.doc, self, entry) if entry.failed else DictationRow(self.doc, self, entry))
         if len(entries) > self._cap:
             items.append(PillItem(self.doc, "Show Older", self.show_older))
         return items
-
-    def _dictionary_items(self) -> list[Item]:
-        entries = self._vocab().entries()
-        return [TermRow(self.doc, self, e) for e in entries] or [Note(self.doc, EMPTY_DICTIONARY)]
 
     def _row(self, entry_id: str) -> DictationRow | FailedRow | None:
         return next((i for i in self.items if isinstance(i, (DictationRow, FailedRow)) and i.entry_id == entry_id), None)
@@ -1157,129 +964,22 @@ class HistoryWindow(LyssnaWindow):
     def _layout(self) -> None:
         if not self.built:
             return
-        cw, ch = float(self.width()), float(self.height())
-        x0, inner = column(cw)
-
-        y = TOP
-        hh = self.heading.fit(inner)
-        self.heading.move(round(x0), round(y))
-        y += hh + HEAD_TO_STATS
-
-        col = inner / 3
-        stats_h = 0.0
-        for i, (number, label) in enumerate(zip(self.stat_numbers, self.stat_labels, strict=True)):
-            _, nh = number.fit()
-            _, lh = label.fit()
-            left = x0 + i * col  # where the ink of both lines starts
-            place(number, left - ink_left(number.font(), number.value()), y)
-            place(label, left - ink_left(label.font(), label.value()), y + nh)
-            stats_h = max(stats_h, nh + lh)
-        y += stats_h
-        for view in (self.support_label, self.support_button):
-            view.setVisible(self._support_shown)
-        if self._support_shown:
-            y += STATS_TO_SUPPORT
-            _, lh = self.support_label.fit()
-            sx = x0 - ink_left(self.support_label.font(), self.support_label.value())
-            place(self.support_label, sx, y)
-            self.support_button.resize(self.support_button.sizeHint())
-            bh = self.support_button.height()
-            # After the label's frame as the Mac sizes it, on half points.
-            place(self.support_button, sx + self.support_label.exact_width() + SUPPORT_GAP, y + (lh - bh) / 2)
-            y += lh
-        y += STATS_TO_TABS
-
-        self.tabs.move(round(x0), round(y))
-        y += SEG_H + TABS_TO_FIELD
-
-        dictations = self._tab == "dictations"
-        self.search_box.setVisible(dictations)
-        for view in (self.add_box, self.add_button):
-            view.setVisible(not dictations)
-        if dictations:
-            self.search_box.setGeometry(round(x0), round(y), round(inner), round(FIELD_H))
-            text_x = FIELD_PAD + SEARCH_ICON_BOX + SEARCH_ICON_GAP - LABEL_INSET  # QLineEdit keeps its text 2 px in, like the Mac's cell
-            self._place_field(self.search_field, text_x, inner - text_x - FIELD_PAD)
-        else:
-            bw = max(self.add_button.sizeHint().width(), ADD_MIN_W)
-            self.add_button.setFixedSize(round(bw), round(FIELD_H))
-            self.add_button.move(round(x0 + inner - bw), round(y))
-            box_w = inner - bw - BUTTON_GAP
-            self.add_box.setGeometry(round(x0), round(y), round(box_w), round(FIELD_H))
-            self._place_field(self.add_field, FIELD_PAD - LABEL_INSET, box_w - 2 * FIELD_PAD + LABEL_INSET)
-        y += FIELD_H
-        self.add_note_label.set_text(self._add_note)
-        show_note = not dictations and bool(self._add_note)
-        self.add_note_label.setVisible(show_note)
-        if show_note:
-            _, nh = self.add_note_label.fit()
-            self.add_note_label.move(round(x0 + FIELD_PAD - LABEL_INSET), round(y + NOTE_GAP))  # its text on the field's
-            y += NOTE_GAP + nh
-        y += FIELD_TO_LIST
-
-        self.sep_top.setGeometry(0, round(y), round(cw), 1)
-        footer_top = ch - FOOTER_H
-        self.sep_bottom.setGeometry(0, round(footer_top), round(cw), 1)
-        self.scroll.setGeometry(0, round(y + 1), round(cw), round(max(0.0, footer_top - y - 1)))
-
-        _, rh = self.retention.fit()
-        place(self.retention, x0 - LABEL_INSET, footer_top + (FOOTER_H - rh) / 2)  # its text on the column
-        self.clear_button.resize(self.clear_button.sizeHint())
-        cbw, cbh = self.clear_button.width(), self.clear_button.height()
-        # Its frame reaches past the column, so its centred title ends about on it, as on the Mac.
-        place(self.clear_button, x0 + inner - cbw + LABEL_INSET * 2, footer_top + (FOOTER_H - cbh) / 2)
-        self.clear_button.setVisible(dictations)
-
+        self.scroll.setGeometry(0, 0, self.width(), self.height())
         self._layout_list()
 
-    @staticmethod
-    def _place_field(field: QWidget, x: float, width: float) -> None:
-        h = field.sizeHint().height()
-        field.setGeometry(round(x), round((FIELD_H - h) / 2), round(width), h)
+    # -- search ----------------------------------------------------------------------------
 
-    def _layout_list(self) -> None:
-        # The full width of the scroll area, not its viewport: the scroll bar then lies over the
-        # right margin instead of pushing the column left.
-        width = float(self.scroll.width())
-        visible = float(self.scroll.height())
-        x0, inner = column(width)
-        row_w = inner + 2 * ROW_PAD_X
-        headers = any(i.kind == "header" for i in self.items)
-        y = 0.0 if headers or (self.items and self.items[0].kind == "empty") else LIST_TOP
-        for item in self.items:
-            h = item.layout_for(row_w, visible if item.kind == "empty" else 0.0)
-            item.move(round(x0 - ROW_PAD_X), round(y))
-            item.paint_dy = y - round(y)
-            y += h + (ROW_GAP if item.kind in ("dictation", "term") else 0.0)
-        if not (self.items and self.items[-1].kind == "empty"):
-            y += LIST_BOTTOM
-        self.doc.resize(round(width), round(max(y, visible)))
-
-    # -- actions: tabs and search -------------------------------------------------------------
-
-    def select_tab(self, tab: str) -> None:
-        """Show "dictations" or "dictionary"."""
-        if tab not in TABS:
+    def set_query(self, text: str) -> None:
+        if text == self.query:
             return
-        self.tabs.select(TABS.index(tab))
-        if tab == self._tab:
-            return
-        self._tab = tab
-        self._update_header()
-        self._rebuild_list()
-        self.scroll.verticalScrollBar().setValue(0)
-
-    def _search_changed(self, text: str) -> None:
-        self._query = text
+        self.query = text
         self._cap = ROW_CAP
-        self._rebuild_list()
+        if self.built:
+            self._rebuild_list()
 
     def _fix_changed(self) -> None:
         if self._editing is not None:
             self._layout_list()  # the fix field grows with its text
-
-    def open_support(self) -> None:
-        support.open_support("history")
 
     def show_older(self) -> None:
         self._cap += ROW_CAP
@@ -1302,39 +1002,29 @@ class HistoryWindow(LyssnaWindow):
         button.set_icon("checkmark")
         later(COPIED_FOR, lambda: button.set_icon("doc.on.doc"), button)
 
-    def more_menu(self, entry_id: str, button: QWidget) -> None:
+    def more_menu(self, entry_id: str, button: QWidget | None = None, at: QPoint | None = None) -> None:
+        """The row's menu: under its "…" button, or where it was right-clicked."""
         entry = self._store().get(entry_id)
         if entry is None:
             return
-        corner = button.mapToGlobal(QPoint(0, button.height() + 4))
-        rows = self._more_rows(entry)
-        if getattr(host.window, "NATIVE_MENUS", False):  # the system's own menu, as the legacy window opened it
-            native = [(title, False, enabled) for title, _action, enabled in rows]
-            if host.window.pop_up_menu(native, corner.x(), corner.y(), lambda i: rows[i][1](entry.id)):
-                return
-        self._menu = self._more_menu(entry)
-        self._menu.popup(corner)
+        if at is None:
+            at = button.mapToGlobal(QPoint(0, button.height() + 4)) if button is not None else QCursor.pos()
+        self._menu = pop_up(self, self._more_rows(entry), entry.id, at)
 
-    def _more_rows(self, entry: history_mod.Entry) -> tuple:
-        """The More menu's rows: (title, what picking it does with the entry's id, enabled)."""
-        shown = entry.id in self._originals
+    def _more_rows(self, entry: history_mod.Entry) -> list:
+        """The row's menu: (title, symbol, what picking it does with the entry's id, enabled) rows,
+        None between groups, Delete last on its own, as the meetings' menu."""
         if entry.failed:
-            return ((RETRY, self.retry_entry, entry.id not in self._retrying), ("Delete", self.delete_entry, True))
-        return (
-            ("Hide Original" if shown else "Show Original", self.toggle_original, bool(entry.raw)),
-            ("Fix a Word…", self.fix_word, True),
-            ("Delete", self.delete_entry, True),
-        )
+            return [(RETRY, "arrow.clockwise", self.retry_entry, entry.id not in self._retrying), None,
+                    ("Delete", "trash", self.delete_entry, True)]
+        shown = entry.id in self._originals
+        return [("Hide Original" if shown else "Show Original", "eye.slash" if shown else "eye", self.toggle_original,
+                 bool(entry.raw)),
+                ("Fix a Word…", "pencil", self.fix_word, True), None,
+                ("Delete", "trash", self.delete_entry, True)]
 
     def _more_menu(self, entry: history_mod.Entry) -> QMenu:
-        menu = QMenu(self)
-        menu.setToolTipsVisible(False)
-        menu.setStyleSheet(menu_style())
-        for title, action, enabled in self._more_rows(entry):
-            item = menu.addAction(title)
-            item.setEnabled(enabled)
-            item.triggered.connect(lambda _checked=False, fn=action, entry_id=entry.id: fn(entry_id))
-        return menu
+        return qt_menu(self, self._more_rows(entry), entry.id)
 
     def toggle_original(self, entry_id: str) -> None:
         if entry_id in self._originals:
@@ -1411,31 +1101,104 @@ class HistoryWindow(LyssnaWindow):
 
         self._confirm("Delete all saved dictations?", "Word totals are kept.", "Delete", clear)
 
-    def _confirm(self, message: str, info: str, ok: str, then: Callable[[], None]) -> None:
-        """Ask over the window (the system's own sheet on the Mac, host.window.confirm_sheet) and
-        call `then` if the user agrees."""
-        if host.window.confirm_sheet(self, message, info, ok, then):
+
+class DictionarySection(FeedSection):
+    """The words Lyssna should know, in the same column as the dictations, with the field that
+    adds one at the top. The window's search filters the words (a word, or how it was heard)."""
+
+    name = "dictionary"
+
+    def __init__(self, parent: QWidget | None = None, *, vocabulary: vocabulary_mod.Vocabulary | None = None):
+        super().__init__(parent)
+        self.vocabulary = vocabulary
+        self._stamp = None
+        self._add_note = ""
+
+    def _vocab(self) -> vocabulary_mod.Vocabulary:
+        return self.vocabulary or vocabulary_mod.shared()
+
+    def _build(self) -> None:
+        self.add_box = FieldBox(self)
+        self.add_field = LineField("Add a word or name", self.add_box)
+        self.add_field.returnPressed.connect(self.add_term)
+        self.add_button = _pill("Add", self, self.add_term, primary=True, height=FIELD_H)
+        self.add_note_label = Label("", self, size=NOTE_SIZE, color=theme.content_dim)
+        self._make_scroll()
+        self.restyle()
+
+    def restyle(self) -> None:
+        super().restyle()
+        if self.built:
+            self.add_field.restyle()
+
+    def footer_text(self) -> str:
+        return LB.kept_text(self.name, host.DEVICE)
+
+    def closing(self) -> None:
+        self._add_note = ""
+
+    def _vocab_stamp(self):
+        try:
+            st = self._vocab().path.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def _refresh(self, force: bool = False) -> None:
+        if not self.built:
             return
-        box = QMessageBox(self)
-        box.setWindowTitle("Lyssna")
-        box.setIcon(QMessageBox.Icon.NoIcon)
-        box.setText(message)
-        box.setInformativeText(info)
-        yes = box.addButton(ok, QMessageBox.ButtonRole.DestructiveRole)
-        no = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(no)
-        box.setEscapeButton(no)
-        box.setWindowModality(Qt.WindowModality.WindowModal)
+        stamp = self._vocab_stamp()
+        if not force and stamp == self._stamp:
+            return
+        self._rebuild_list()
+        self._stamp = self._vocab_stamp()
+        self.on_change()
 
-        def done(_result: int) -> None:
-            if box.clickedButton() is yes:
-                then()
-            box.deleteLater()
+    def _rebuild_list(self) -> None:
+        self._replace_items(self._items())
+        self._layout()
+        self._sync_hover()
 
-        box.finished.connect(done)
-        box.open()
+    def _items(self) -> list[Item]:
+        entries = self._vocab().entries()
+        q = " ".join(self.query.split()).lower()
+        shown = [e for e in entries if not q or q in e.term.lower() or any(q in h.lower() for h in e.heard_as)]
+        if shown:
+            return [TermRow(self.doc, self, e) for e in shown]
+        if q and entries:
+            return [Note(self.doc, LB.NO_MATCH[self.name])]
+        return [Note(self.doc, LB.EMPTY_DICTIONARY_TITLE, EMPTY_DICTIONARY)]
 
-    # -- actions: the dictionary ----------------------------------------------------------------
+    def set_query(self, text: str) -> None:
+        if text == self.query:
+            return
+        self.query = text
+        if self.built:
+            self._rebuild_list()
+
+    def _layout(self) -> None:
+        if not self.built:
+            return
+        x0, inner = column(float(self.width()))
+        y = LB.ADD_TOP
+        bw = max(self.add_button.sizeHint().width(), ADD_MIN_W)
+        self.add_button.setFixedSize(round(bw), round(FIELD_H))
+        self.add_button.move(round(x0 + inner - bw), round(y))
+        box_w = inner - bw - BUTTON_GAP
+        self.add_box.setGeometry(round(x0), round(y), round(box_w), round(FIELD_H))
+        h = self.add_field.sizeHint().height()
+        self.add_field.setGeometry(round(FIELD_PAD - LABEL_INSET), round((FIELD_H - h) / 2),
+                                   round(box_w - 2 * FIELD_PAD + LABEL_INSET), h)
+        y += FIELD_H
+        self.add_note_label.set_text(self._add_note)
+        self.add_note_label.setVisible(bool(self._add_note))
+        if self._add_note:
+            _, nh = self.add_note_label.fit()
+            self.add_note_label.move(round(x0 + FIELD_PAD - LABEL_INSET), round(y + NOTE_GAP))  # its text on the field's
+            y += NOTE_GAP + nh
+        y += LB.ADD_TO_LIST
+        self.scroll.setGeometry(0, round(y), self.width(), round(max(0.0, self.height() - y)))
+        self._layout_list()
 
     def add_term(self) -> None:
         text = self.add_field.text().strip()
@@ -1452,188 +1215,3 @@ class HistoryWindow(LyssnaWindow):
     def remove_term(self, term: str) -> None:
         self._vocab().remove(term)
         self._refresh(force=True)
-
-
-# -- previews (python -m lyssna.ui.preview) -------------------------------------------------
-#
-# A real store and dictionary in a fresh temporary folder (never the user's), with a fixed
-# clock, so the shots are the same every time.
-
-_PREVIEW_NOW = datetime(2026, 11, 17, 16, 0)  # a Tuesday, local time
-_PREVIEW_ENTRIES = (  # (days ago, hour, minute, text, original)
-    (0, 15, 42, "Can you send the updated deck to Mattias before the call? He wants to check the numbers on slide four.",
-     "can you send the updated deck to matias before the call he wants to check the numbers on slide four"),
-    (0, 11, 8, "Booked the train to Uppsala for Thursday morning. Back the same evening.", ""),
-    (0, 9, 30, "Notes from the standup. The build is green again after the font fix. Parakeet is now the default "
-               "on Apple silicon and the cleanup model stays under two seconds on every machine we tried. Next we "
-               "look at the Windows installer, the history window and the dictionary tab, then the side by side "
-               "comparison with the Mac app. Kokoro needs one more pass on long sentences. Someone should also look "
-               "at why the pill flickers when the screen sleeps, and we still owe the design review a short write-up.",
-     ""),
-    (1, 18, 5, "Thanks, that works for me. Let's keep the meeting at three.", ""),
-    (1, 10, 12, "Remind me to call the dentist tomorrow.", ""),
-    (4, 14, 20, "The quarterly summary is in the shared folder.", ""),
-)
-
-
-class _PreviewStore(history_mod.HistoryStore):
-    """The store with header totals worth looking at (past the support line's threshold)."""
-
-    def stats(self) -> dict:
-        return {"words_this_week": 1204, "words_total": 18930, "dictations": 412, "minutes": 0.0, "wpm": 0}
-
-
-def _preview_window(*, entries: bool = True, terms: bool = True, width: float = W, height: float = H,
-                    supporter: bool = True) -> HistoryWindow:
-    import tempfile
-    from datetime import timedelta
-    from pathlib import Path
-    from unittest import mock
-
-    from ..dictation.types import DictationResult
-
-    folder = Path(tempfile.mkdtemp(prefix="lyssna-history-preview-"))
-    clock = {"t": _PREVIEW_NOW.astimezone()}
-    store = _PreviewStore(path=folder / "history.json", days=lambda: 30, now=lambda: clock["t"])
-    vocab = vocabulary_mod.Vocabulary(path=folder / "vocabulary.json")
-    if entries:
-        for days_ago, hour, minute, text, raw in reversed(_PREVIEW_ENTRIES):
-            clock["t"] = (_PREVIEW_NOW - timedelta(days=days_ago)).replace(hour=hour, minute=minute).astimezone()
-            store.add(DictationResult(text=text, raw=raw or text.lower(), source="model", transcriber="parakeet",
-                                      cleaner="s1-mini", audio_seconds=2.0, seconds={}, words=len(text.split())))
-        clock["t"] = _PREVIEW_NOW.astimezone()
-    if terms:
-        vocab.add("Parakeet")
-        vocab.learn("Matias", "Mattias")
-        vocab.learn("Mathias", "Mattias")
-        vocab.used("Mattias Mattias")
-        vocab.add("Uppsala")
-        vocab.learn("cocoro", "Kokoro")
-    w = HistoryWindow()
-    w.store, w.vocabulary, w.now = store, vocab, lambda: clock["t"]
-    with mock.patch.object(support, "SITE_URL", "https://example.test" if supporter else ""):
-        w.prepare()
-    w.resize(round(width), round(height))
-    w._layout()
-    return w
-
-
-def _first_row(w: HistoryWindow) -> DictationRow:
-    return next(i for i in w.items if isinstance(i, DictationRow))
-
-
-def _preview_dictations() -> QWidget:
-    return _preview_window()
-
-
-def _preview_expanded() -> QWidget:
-    w = _preview_window(supporter=False)
-    rows = [i for i in w.items if isinstance(i, DictationRow)]
-    long_row = next(r for r in rows if len(r.entry.text) > 300)
-    w._expanded.add(long_row.entry_id)
-    w._originals.add(rows[0].entry_id)
-    w._rebuild_list()
-    return w
-
-
-def _preview_learned() -> QWidget:
-    w = _preview_window(supporter=False)
-    row = _first_row(w)
-    w._learned[row.entry_id] = learned_text(["Mattias"])
-    w._rebuild_list()
-    return w
-
-
-def _preview_hover() -> QWidget:
-    w = _preview_window(supporter=False)
-    _first_row(w).set_hover(True)
-    rows = [i for i in w.items if isinstance(i, DictationRow)]
-    rows[1].set_hover(True)
-    rows[1].copy.set_icon("checkmark")  # just copied
-    rows[1].more.set_hover(True)
-    return w
-
-
-class _Composite(QWidget):
-    """A window with a menu drawn over it where it would pop up (a menu is its own window, so
-    a shot of the window alone would not show it)."""
-
-    def __init__(self, base: QWidget, overlay: QWidget, at: QPoint):
-        super().__init__()
-        self.base, self.overlay, self.at = base, overlay, at
-        self.resize(max(base.width(), at.x() + overlay.width()), max(base.height(), at.y() + overlay.height()))
-
-    def paintEvent(self, ev) -> None:
-        p = QPainter(self)
-        p.drawPixmap(0, 0, _sharp(self.base))
-        p.drawPixmap(self.at, _sharp(self.overlay))
-        p.end()
-
-
-def _sharp(widget: QWidget):
-    """The widget as a pixmap at twice its size, as the shots are taken."""
-    from PySide6.QtGui import QPixmap
-
-    pm = QPixmap(widget.size() * 2)
-    pm.setDevicePixelRatio(2.0)
-    pm.fill(Qt.GlobalColor.transparent)
-    widget.render(pm, QPoint(0, 0))
-    return pm
-
-
-def _preview_more_menu() -> QWidget:
-    w = _preview_window(supporter=False)
-    row = _first_row(w)
-    row.set_hover(True)
-    row.more.set_hover(True)
-    menu = w._more_menu(row.entry)
-    menu.ensurePolished()
-    menu.adjustSize()
-    at = row.more.mapTo(w, QPoint(0, row.more.height() + 4))
-    return _Composite(w, menu, at)
-
-
-def _preview_fix() -> QWidget:
-    w = _preview_window(supporter=False)
-    row = _first_row(w)
-    w.fix_word(row.entry_id)
-    row = w._row(row.entry_id)
-    row.edit_field.setPlainText(row.entry.text.replace("Mattias", "Matias"))
-    w._layout_list()
-    row.edit_box.set_focused(True)
-    return w
-
-
-def _preview_search(query: str) -> QWidget:
-    w = _preview_window(supporter=False)
-    w.search_field.setText(query)
-    w.search_box.set_focused(True)
-    return w
-
-
-def _preview_dictionary(terms: bool = True, note: str = "") -> QWidget:
-    w = _preview_window(supporter=False, terms=terms)
-    w.select_tab("dictionary")
-    if note:
-        w._add_note = note
-        w._layout()
-    if terms:
-        next(i for i in w.items if isinstance(i, TermRow)).set_hover(True)
-    return w
-
-
-PREVIEWS = {
-    "history.dictations": _preview_dictations,
-    "history.expanded": _preview_expanded,
-    "history.learned": _preview_learned,
-    "history.hover": _preview_hover,
-    "history.more-menu": _preview_more_menu,
-    "history.fix": _preview_fix,
-    "history.search": lambda: _preview_search("mattias"),
-    "history.search-none": lambda: _preview_search("nothing like it"),
-    "history.empty": lambda: _preview_window(entries=False, supporter=False),
-    "history.dictionary": _preview_dictionary,
-    "history.dictionary-empty": lambda: _preview_dictionary(terms=False),
-    "history.dictionary-too-long": lambda: _preview_dictionary(note="That is too long for the dictionary."),
-    "history.wide": lambda: _preview_window(width=1040.0, height=720.0),
-}

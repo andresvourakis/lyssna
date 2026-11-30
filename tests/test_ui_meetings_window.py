@@ -1,6 +1,7 @@
-"""The Qt Meetings window (lyssna/ui/meetings_window.py), built offscreen and never shown: what it
-shows from the meetings store, and what its controls do. The store lives under the per-test
-temp dir; the clipboard, the "Copied" timer, the save dialog and the confirmation are faked."""
+"""The Meetings section (lyssna/ui/meetings_window.py) of the one window (lyssna/ui/library_window.py),
+built offscreen and (but for the real clicks) never shown: what it shows from the meetings store,
+and what its controls do, with the window's search. The store lives under the per-test temp dir;
+the clipboard, the "Copied" timer, the save dialog and the confirmation are faked."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -10,7 +11,9 @@ from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
 
 from lyssna.meeting.store import MeetingStore
+from lyssna.ui import library_window as LW
 from lyssna.ui import meetings_window as MW
+from lyssna.ui.layout import library as LB
 from lyssna.ui.layout import meetings as L
 
 TZ = timezone(timedelta(hours=1))
@@ -56,15 +59,20 @@ def make(qapp, store, clock):
     made = []
 
     def build(**kw):
-        w = MW.MeetingsWindow(store, now=clock, **kw)
-        made.append(w)
-        w.prepare()
-        return w
+        """The window on Meetings; returns the section (its window is w.window())."""
+        lib = LW.LibraryWindow(meetings=store, now=clock, section="meetings", **kw)
+        made.append(lib)
+        lib.prepare()
+        return lib.meetings
 
     yield build
+    from PySide6.QtCore import QCoreApplication, QEvent
+
     for w in made:
         w.close()
         w.deleteLater()
+    # Gone now, not at some later test's first event pump (a real click's timing would pay for it).
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def add(store, clock, title="Budget", when=None, turns=TURNS, seconds=34 * 60, status="done", speakers=None):
@@ -100,21 +108,25 @@ def key(w, k, mods=Qt.KeyboardModifier.NoModifier):
 # -- the list ------------------------------------------------------------------------------
 
 
-def test_builds_with_its_sizes_and_title(make):
+def test_builds_in_the_window_on_meetings(make):
     w = make()
-    assert w.windowTitle() == "Lyssna Meetings"
-    assert (w.width(), w.height()) == (L.W, L.H)
-    assert (w.minimumWidth(), w.minimumHeight()) == (L.MIN_W, L.MIN_H)
-    assert w.maximumWidth() > L.W  # resizable
-    assert not w.isVisible()
+    lib = w.window()
+    assert lib.windowTitle() == "Lyssna" and lib.section == "meetings"
+    assert (lib.width(), lib.height()) == (LB.W, LB.H)
+    assert w.width() == lib.width() and w.y() == LB.BAR_H + 1  # under the top bar, across the window
+    assert not w.isHidden() and not lib.isVisible()
 
 
 def test_empty_state(make):
+    """A first-time user: no list at all, the empty state in the middle of the whole section,
+    where every section has it."""
     w = make()
-    assert [i.texts() for i in w.items] == [[L.EMPTY_LIST]]  # the list says where meetings will be
+    assert w.items == [] and w.list_scroll.isHidden() and w.divider.isHidden()
     assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]  # no button: the menu hint instead
     assert not w.state.isHidden() and w.transcript.isHidden() and w.title_view.isHidden()
-    assert w.search_box.isHidden() and w.start_button.isHidden()
+    assert w.state.geometry() == w.rect()
+    assert w.start_button.isHidden()
+    assert w.window().footer_label.value() == LB.kept_text("meetings", MW.host.DEVICE)
 
 
 def test_empty_state_starts_a_meeting(make, store, clock):
@@ -122,9 +134,8 @@ def test_empty_state_starts_a_meeting(make, store, clock):
     w = make(on_start=lambda: started.append(1))
     assert w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_LINE]
     assert not w.start_button.isHidden() and w.start_button.primary and w.start_button.text() == L.START
-    # Centred in the meeting's pane, under the lines.
-    pane_x = L.LIST_W + 1
-    assert abs(w.start_button.x() + w.start_button.width() / 2 - (pane_x + (w.width() - pane_x) / 2)) <= 1
+    # Centred in the section, under the lines.
+    assert abs(w.start_button.x() + w.start_button.width() / 2 - w.width() / 2) <= 1
     assert w.start_button.y() >= w.state.y() + w.state.reserved_top() + L.STATE_BUTTON_GAP - 1
     w.start_button.click()
     assert started == [1]
@@ -187,10 +198,10 @@ def test_show_meeting_selects_it_and_clears_a_search_that_hides_it(make, store, 
     a = add(store, clock, "Alpha", NOW - timedelta(hours=2))
     add(store, clock, "Beta")
     w = make()
-    monkeypatch.setattr(w, "show", lambda: None)
-    w.search_field.setText("beta")
-    w.show_meeting(a)
-    assert w.search_field.text() == ""
+    monkeypatch.setattr(w.window(), "show", lambda section=None: None)
+    w.window().search_field.setText("beta")
+    w.window().show_meeting(a)
+    assert w.window().search_field.text() == ""
     assert w.selected_id() == a and w.title_view.text == "Alpha"
 
 
@@ -367,7 +378,8 @@ def test_the_header_shares_the_columns_left_edge(make, store, clock):
 def test_wide_windows_keep_a_readable_measure_on_the_left(make, store, clock):
     add(store, clock, "Budget")
     w = make()
-    w.resize(1600, 800)
+    w.window().resize(1600, 800)
+    w.window()._layout()
     assert w.transcript.left == L.PANE_PAD and w.transcript.col_w == L.COLUMN_MAX
     assert L.COLUMN_MAX - L.INDENT == L.READING_MAX
 
@@ -470,7 +482,7 @@ def test_deleting_the_last_meeting_shows_the_empty_state(make, store, clock):
     w = make()
     w._confirm = lambda message, info, ok, then: then()
     w.delete_meeting()
-    assert [i.kind for i in w.items] == ["empty"] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
+    assert w.items == [] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
 
 
 def test_open_folder_is_offered_when_the_app_gives_it(make, store, clock):
@@ -494,12 +506,12 @@ def test_search_filters_and_highlights(make, store, clock):
         turns=[{"speaker": "s1", "start": 1.0, "end": 2.0, "text": "We hire two people."}])
     budget = add(store, clock, "Budget", NOW - timedelta(hours=2))
     w = make()
-    w.search_field.setText("NUMBERS")
+    w.window().search_field.setText("NUMBERS")
     assert [r.title for r in w.rows()] == ["Budget"]
     assert w.selected_id() == budget
     hits = w.transcript.extraSelections()
     assert len(hits) == 1 and hits[0].cursor.selectedText().lower() == "numbers"
-    w.search_field.setText("")
+    w.window().search_field.setText("")
     assert len(w.rows()) == 2
     assert w.transcript.extraSelections() == []
 
@@ -507,19 +519,19 @@ def test_search_filters_and_highlights(make, store, clock):
 def test_search_with_no_hits(make, store, clock):
     add(store, clock)
     w = make()
-    w.search_field.setText("nothing like it")
-    assert kinds(w) == ["empty"] and list_texts(w) == [L.EMPTY_SEARCH]
+    w.window().search_field.setText("nothing like it")
+    assert kinds(w) == ["empty"] and list_texts(w) == [LB.NO_MATCH["meetings"]]
     assert w.selected_id() is None
     assert w.title_view.isHidden() and w.transcript.isHidden() and w.state.isHidden()
-    assert not w.search_box.isHidden()
+    assert not w.window().search_box.isHidden()
 
 
 def test_find_shortcut_focuses_search(make, store, clock):
     add(store, clock)
     w = make()
-    w.search_field.setText("abc")
-    w.focus_search()
-    assert w.search_field.selectedText() == "abc"
+    w.window().search_field.setText("abc")
+    w.window().focus_search()
+    assert w.window().search_field.selectedText() == "abc"
 
 
 # -- live updates --------------------------------------------------------------------------
@@ -579,7 +591,7 @@ def test_scheme_change_redraws_the_transcript(make, store, clock):
     before = w.transcript.document()
     theme.set_scheme("dark")
     try:
-        w._scheme_changed()
+        w.window()._scheme_changed()
         assert w.transcript.document() is not before
         assert "Send them to me after." in transcript(w)
     finally:
@@ -600,7 +612,7 @@ def test_a_long_meeting_opens_quickly(make, store, clock):
 
 
 def test_previews_build(qapp):
-    for name, factory in MW.PREVIEWS.items():
+    for name, factory in LW.PREVIEWS.items():
         widget = factory()
         assert widget.width() > 0, name
         widget.close()
@@ -723,7 +735,7 @@ def test_delete_and_backspace_ask_then_delete_on_ok(make, store, clock):
     asked = asks(w)
     key(w, Qt.Key.Key_Delete)
     asked[0][3]()
-    assert kinds(w) == ["empty"] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
+    assert kinds(w) == [] and w.state.texts() == [L.EMPTY_TITLE, L.EMPTY_MENU_LINE]
 
 
 def test_cancel_deletes_nothing(make, store, clock):
@@ -742,10 +754,10 @@ def test_keys_in_the_search_or_a_rename_field_do_not_delete(make, store, clock):
     w = make()
     w.select(b, focus_list=True)
     asked = asks(w)
-    w.search_field.setFocus()
+    w.window().search_field.setFocus()
     assert not w.list_focused()
     for k in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete, Qt.Key.Key_Return):
-        QApplication.sendEvent(w.search_field, QKeyEvent(QKeyEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
+        QApplication.sendEvent(w.window().search_field, QKeyEvent(QKeyEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
         key(w, k)  # as if the field had passed it on
     w.transcript.setFocus()
     key(w, Qt.Key.Key_Backspace)
@@ -855,9 +867,9 @@ def test_hairlines_between_rows_but_not_beside_the_chosen_one(make, store, clock
 def test_the_menu_button_sits_at_the_windows_edge_at_every_width(make, store, clock):
     add(store, clock, "A title long enough to run under the menu button if nothing stopped it " * 3)
     w = make()
-    for width in (L.MIN_W, 1000, 1500, 2400):
-        w.resize(round(width), round(L.H))
-        w._layout()  # a hidden window hears no resize event
+    for width in (LB.MIN_W, 1000, 1500, 2400):
+        w.window().resize(round(width), round(LB.H))
+        w.window()._layout()  # a hidden window hears no resize event
         b = w.more_button
         glyph_right = b.x() + (L.MORE_BTN + L.MORE_ICON) / 2
         assert glyph_right == pytest.approx(width - L.PANE_PAD, abs=0.5)  # mirrors the header's left inset
@@ -893,10 +905,10 @@ def owners_four(store, clock):
 def shown(make, store, clock):
     owners_four(store, clock)
     w = make()
-    w.resize(990, 730)
-    w.show()
+    w.window().resize(990, 730)
+    w.window().show()
     yield w
-    w.hide()
+    w.window().hide()
 
 
 def click(row, travel=(0, 0)):

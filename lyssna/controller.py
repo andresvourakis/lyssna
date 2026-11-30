@@ -37,6 +37,7 @@ from .menu import dictation_privacy
 from .player import Reader, Status
 from .providers import REGISTRY, allowed, effective_provider, get_provider, kokoro, local_fallback
 from .providers.base import error_summary
+from .ui.layout.library import resolve_section  # pure names, no Qt
 from .ui.layout.tokens import resolve_theme  # pure numbers and names, no Qt
 
 log = logging.getLogger("lyssna.controller")
@@ -569,6 +570,15 @@ class Controller:
 
     def save_dictation_layout(self, dock: str, y: float) -> None:
         self.cfg = config.update(**{"ui.dictation_dock": dock, "ui.dictation_y": round(y, 4)})
+
+    def history_section(self) -> str:
+        """The section of the History window shown last: "dictations", "meetings" or "dictionary"."""
+        return resolve_section(self.cfg.get("ui", {}).get("history_section"))
+
+    def save_history_section(self, name: str) -> None:
+        name = resolve_section(name)
+        if name != self.history_section():
+            self.cfg = config.update(**{"ui.history_section": name})
 
     def usage_summary(self) -> str:
         return usage.summary({n: c.price_per_million for n, c in REGISTRY.items()})

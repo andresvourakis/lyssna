@@ -146,7 +146,7 @@ def make_app(qapp, monkeypatch):
         for panel in (a.mini_player, a.toast, a.selection_button):
             if panel is not None:
                 panel.hide()
-        for window in (a.setup_window, a.history_window):
+        for window in (a.setup_window, a.library_window):
             if window is not None and hasattr(window, "deleteLater"):
                 window.hide()
                 window.deleteLater()  # not left for interpreter exit, where its theme hook would complain
@@ -372,25 +372,74 @@ def test_the_player_has_the_dictation_and_history_actions(lyssna, monkeypatch):
     assert lyssna.mini_player.key_name == key_name(hotkey)
 
 
-def test_the_history_window_opens_from_the_tray_and_the_player_and_is_made_once(lyssna, monkeypatch):
-    from lyssna.ui import history_window
+class FakeLibrary:
+    """The one window, as the app drives it."""
+
+    def __init__(self, made, **kw):
+        self.kw, self.ctl, self.calls = kw, None, []
+        made.append(self)
+
+    def show(self, section=None):
+        self.calls.append(("show", section))
+
+    def show_meeting(self, meeting_id=""):
+        self.calls.append(("meeting", meeting_id))
+
+
+@pytest.fixture
+def library(lyssna, monkeypatch):
+    from lyssna.ui import library_window
 
     made = []
+    monkeypatch.setattr(library_window, "LibraryWindow", lambda **kw: FakeLibrary(made, **kw))
+    return made
 
-    class FakeHistory:
-        def __init__(self):
-            self.ctl = None
-            self.shown = 0
-            made.append(self)
 
-        def show(self):
-            self.shown += 1
+def test_one_window_is_made_once_on_the_shared_stores(lyssna, library):
+    from lyssna.meeting import store as meeting_store
 
-    monkeypatch.setattr(history_window, "HistoryWindow", FakeHistory)
     lyssna.tray.item_history.trigger()
     lyssna.mini_player.actions["history"]()
-    assert len(made) == 1 and made[0].shown == 2 and made[0].ctl is lyssna.ctl
-    assert lyssna.history_window is made[0]
+    lyssna.show_meetings()
+    assert len(library) == 1 and lyssna.library_window is library[0]
+    w = library[0]
+    assert w.ctl is lyssna.ctl and w.kw["meetings"] is meeting_store.shared()
+    assert w.kw["progress"]("m1") is None  # nothing is being written
+    assert w.kw["on_start"] == lyssna.ctl.meeting_start  # the empty section's Start Meeting
+    assert w.kw["section"] == lyssna.ctl.history_section()
+    assert w.kw["on_section"] == lyssna.ctl.save_history_section
+
+
+def test_each_entry_point_opens_its_section(lyssna, library, monkeypatch):
+    lyssna.tray.item_history.trigger()  # History… in the menu: Dictations
+    lyssna.tray.on_meetings()  # Meetings…: Meetings
+    lyssna.mini_player.actions["history"]()  # the pill's History: the section used last
+    lyssna.show_meetings("m7")  # the toast's Open: that meeting
+    assert library[0].calls == [("show", "dictations"), ("show", "meetings"), ("show", None), ("meeting", "m7")]
+
+
+@pytest.mark.parametrize("state", ["recording", "processing"])
+def test_the_pills_history_opens_meetings_while_a_meeting_is_on(lyssna, library, monkeypatch, state):
+    monkeypatch.setattr(type(lyssna.ctl), "meeting_status", property(lambda self: _meeting(state, meeting_id="m3")))
+    lyssna.mini_player.actions["history"]()
+    assert library[0].calls == [("meeting", "m3")]
+    monkeypatch.setattr(type(lyssna.ctl), "meeting_status", property(lambda self: _meeting(state, meeting_id="")))
+    lyssna.show_history()
+    assert library[0].calls[-1] == ("meeting", "")  # the window finds the meeting being recorded
+
+
+def test_the_section_shown_last_is_remembered(lyssna, monkeypatch):
+    from lyssna import config
+
+    written = []
+    monkeypatch.setattr(config, "update", lambda **kw: (written.append(kw), lyssna.ctl.cfg)[1])
+    assert lyssna.ctl.history_section() == "dictations"
+    lyssna.ctl.save_history_section("dictations")
+    assert written == []  # no change, no write
+    lyssna.ctl.save_history_section("meetings")
+    assert written == [{"ui.history_section": "meetings"}]
+    lyssna.ctl.cfg["ui"]["history_section"] = "nonsense"
+    assert lyssna.ctl.history_section() == "dictations"
 
 
 def test_the_tray_opens_setup_at_the_dictation_keys(lyssna, monkeypatch):
@@ -444,7 +493,7 @@ def test_the_window_titles_have_no_suffix(qapp, monkeypatch):
     """Qt on Windows writes a title as "<title> - <display name>" unless the title ends with the
     display name; the app's display name is empty, so the titles stay exactly the Mac's."""
     from lyssna import app as app_mod
-    from lyssna.ui.history_window import HistoryWindow
+    from lyssna.ui.library_window import LibraryWindow
     from lyssna.ui.setup_window import SetupWindow
     from lyssna.ui.whats_new_window import WhatsNewWindow
 
@@ -456,8 +505,8 @@ def test_the_window_titles_have_no_suffix(qapp, monkeypatch):
         assert app_mod._qapplication() is qapp
         assert calls == ["prepare_app", "hide_dock_icon"]
         assert qapp.applicationName() == "Lyssna" and qapp.applicationDisplayName() == ""
-        windows = [SetupWindow(None), HistoryWindow(), WhatsNewWindow()]
-        assert [w.windowTitle() for w in windows] == ["Lyssna Setup", "Lyssna History", "What's New in Lyssna"]
+        windows = [SetupWindow(None), LibraryWindow(), WhatsNewWindow()]
+        assert [w.windowTitle() for w in windows] == ["Lyssna Setup", "Lyssna", "What's New in Lyssna"]
         for w in windows:
             assert w.windowTitle().endswith(qapp.applicationDisplayName())  # Qt's own test for adding nothing
             w.deleteLater()
@@ -613,45 +662,6 @@ def test_a_toast_goes_beside_the_pill_and_its_meeting_form(lyssna, monkeypatch):
     lyssna.ctl.toast(Notice("Hello"))
     pump(lambda: shown)
     assert shown == [anchor]
-
-
-def test_the_meetings_window_says_so_while_it_is_not_built(lyssna, monkeypatch):
-    import sys
-
-    from lyssna import app as app_mod
-
-    monkeypatch.setitem(sys.modules, "lyssna.ui.meetings_window", None)  # importing it fails
-    toasts = []
-    monkeypatch.setattr(Controller, "toast", lambda self, notice: toasts.append(notice.text))
-    lyssna.show_meetings()
-    assert toasts == [app_mod.MEETINGS_MISSING] and lyssna.meetings_window is None
-
-
-def test_the_meetings_window_opens_on_the_shared_store_and_the_meeting(lyssna, monkeypatch):
-    import sys
-    import types
-
-    from lyssna.meeting import store as meeting_store
-
-    class FakeWindow:
-        def __init__(self, store, progress=None, on_start=None):
-            self.store, self.progress, self.shown, self.selected = store, progress, 0, []
-            self.on_start = on_start
-
-        def show(self):
-            self.shown += 1
-
-        def show_meeting(self, meeting_id):
-            self.selected.append(meeting_id)
-
-    monkeypatch.setitem(sys.modules, "lyssna.ui.meetings_window", types.SimpleNamespace(MeetingsWindow=FakeWindow))
-    lyssna.show_meetings()
-    lyssna.show_meetings("m1")
-    w = lyssna.meetings_window
-    assert w.store is meeting_store.shared() and w.shown == 2 and w.selected == ["m1"]
-    assert w.progress("m1") is None  # nothing is being written
-    assert w.on_start == lyssna.ctl.meeting_start  # the empty window's Start Meeting
-    lyssna.meetings_window = None
 
 
 def test_the_meeting_hotkey_and_the_ui_reply(lyssna):

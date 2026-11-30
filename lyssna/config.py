@@ -42,6 +42,7 @@ DEFAULTS: dict = {
     "ui": {"selection_button": True, "mini_player": True, "button_timeout": 4.0,
            "player_dock": "", "player_x": -1.0, "player_y": -1.0,
            "idle_pill": True, "auto_hide": True, "wave": True, "dictation_dock": "", "dictation_y": -1.0,
+           "history_section": "dictations",  # the History window's section shown last: managed by the app
            "theme": "orange",  # the colours: ui.layout.tokens.THEMES (an unknown one reads as orange)
            "interface": "new"},  # which interface runs: host.interface()
     "inworld": {"api_key": "", "voice": "Sarah", "model": "inworld-tts-2"},
@@ -117,6 +118,9 @@ wave = true                # the resting wave ripples now and then; false = it s
 # centre of the screen. Managed by the app.
 dictation_dock = ""
 dictation_y = -1.0
+# The part of the History window shown last, where the pill's History opens it: "dictations" |
+# "meetings" | "dictionary". Managed by the app.
+history_section = "dictations"
 # The colours, also under Theme in the menu: "orange" | "pink" | "green" | "yellow" on oat and
 # forest, the colour marking what is live (the wave while you dictate or record, the play button
 # and the progress while it reads), or "classic", the original cream and ink with no colour.
