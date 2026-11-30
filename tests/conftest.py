@@ -317,6 +317,17 @@ def no_leftovers(monkeypatch):
     gc.collect(1)  # the test's young garbage; the module_garbage fixture does a full pass
 
 
+@pytest.fixture(autouse=True)
+def classic_look():
+    """Every test starts in the classic theme, the look the interface's colour tests are written
+    against, whatever an earlier test (or an app built from the default config, which is orange)
+    switched to. Reset quietly: the widgets that would hear about it are gone with their test."""
+    yield
+    theme = sys.modules.get("lyssna.ui.theme")  # not imported: some tests make importing PySide6 fail
+    if theme is not None:
+        theme._theme = "classic"
+
+
 @pytest.fixture(scope="module", autouse=True)
 def module_garbage():
     """A full garbage collection on the main thread after each test module, for whatever of its

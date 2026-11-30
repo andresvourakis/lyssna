@@ -24,3 +24,46 @@ SQUIGGLE_OUTLINE = (1.0, 1.0, 1.0, 0.55)                     # soft white, sRGB 
 
 # The fixed dark background of a floating panel that does not use the brand surface, RGB + alpha in 0..1.
 PANEL_BG = (0.10, 0.10, 0.11, 0.96)
+
+# -- themes (the Qt interface only; the legacy one keeps the brand cream and ink) --------------
+#
+# A theme is a base, the two colours surface and content in light and dark mode, and an accent.
+# Everything else the windows draw (dim text, hairlines, soft fills, glows) is the content colour
+# at an alpha, so it follows the base. "classic" is the brand cream and ink above with no accent:
+# the app as it always looked. The other themes share the "warm" base, the website's oat and
+# forest, each with its accent. PANEL_BG and the squiggle's colours are the same in every theme.
+WARM_OAT = (0xEE, 0xEA, 0xE3)     # #EEEAE3, the warm light surface and the warm dark text
+WARM_FOREST = (0x22, 0x30, 0x2B)  # #22302B, the warm light text
+WARM_NIGHT = (0x17, 0x20, 0x1C)   # #17201C, the warm dark surface (a deep forest)
+
+# base: {"light": (surface, content), "dark": (surface, content)}
+BASES: dict[str, dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]]] = {
+    "warm": {"light": (WARM_OAT, WARM_FOREST), "dark": (WARM_NIGHT, WARM_OAT)},
+    "classic": {"light": (CREAM, INK_TEXT), "dark": (INK, CREAM)},
+}
+
+# The accent marks what is live right now (the dictation and meeting wave, the play disc, the
+# progress fill, the download and transcript progress), nothing else. Each has a value for light
+# surfaces and one for dark ones, every one at least 3:1 against the surfaces it is drawn on.
+ACCENTS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
+    "orange": ((0xE4, 0x50, 0x0E), (0xFF, 0x7A, 0x3D)),    # #E4500E / #FF7A3D
+    "pink": ((0xCD, 0x60, 0x55), (0xE9, 0xA7, 0xA0)),      # #CD6055 / #E9A7A0
+    "green": ((0x4F, 0x8F, 0x78), (0x8F, 0xB8, 0xA8)),     # #4F8F78 / #8FB8A8
+    "yellow": ((0xA5, 0x7A, 0x0C), (0xF0, 0xC7, 0x5E)),    # #A57A0C / #F0C75E
+}
+
+# The themes a user chooses from (`ui.theme`), in the menu's order: (base, accent), None for no
+# accent (the content colour, the monochrome look).
+THEMES: dict[str, tuple[str, str | None]] = {
+    "orange": ("warm", "orange"),
+    "pink": ("warm", "pink"),
+    "green": ("warm", "green"),
+    "yellow": ("warm", "yellow"),
+    "classic": ("classic", None),
+}
+DEFAULT_THEME = "orange"
+
+
+def resolve_theme(name: object) -> str:
+    """The theme to draw for the config's `ui.theme`: an unknown or missing one is DEFAULT_THEME."""
+    return name if isinstance(name, str) and name in THEMES else DEFAULT_THEME

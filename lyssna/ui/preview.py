@@ -6,6 +6,8 @@ reviewed on any computer (a Mac included) side by side with the Mac app.
     python -m lyssna.ui.preview <name>        one preview, live
     python -m lyssna.ui.preview --dark        force dark mode (or --light)
     python -m lyssna.ui.preview --fonts windows   draw with Windows's fonts (or mac) on any computer
+    python -m lyssna.ui.preview --theme classic   draw in this theme: orange (the app's default), pink,
+                                                 green, yellow or classic
     python -m lyssna.ui.preview --shots DIR   every preview in both schemes to DIR/<name>-light.png
                                                  and DIR/<name>-dark.png, at 2x, then exit
 
@@ -31,6 +33,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QListWidget, QScrollArea, QVBoxLayout, QWidget
 
 from . import theme
+from .layout.tokens import DEFAULT_THEME, THEMES
 
 log = logging.getLogger("lyssna.ui.preview")
 
@@ -245,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     scheme.add_argument("--light", action="store_true", help="force light mode")
     ap.add_argument("--shots", metavar="DIR", help="save every preview in both schemes as PNG files and exit")
     ap.add_argument("--fonts", choices=sorted(theme.FONT_SETS), help="draw with this system's fonts instead of this computer's")
+    ap.add_argument("--theme", choices=list(THEMES), default=DEFAULT_THEME,
+                    help=f"draw in this theme (default {DEFAULT_THEME}, as the app)")
     args = ap.parse_args(argv)
 
     if (args.shots or args.list) and QApplication.instance() is None:
@@ -252,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     app = _app()
     if args.fonts:
         theme.use_fonts(args.fonts)
+    theme.set_theme(args.theme)
     previews = discover()
 
     if args.list:

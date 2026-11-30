@@ -374,8 +374,8 @@ class Sliver(QWidget):
         p.end()
 
     def _tones(self) -> list[QColor]:
-        """The gradient's three tones, from the content colour, drifted to the clock."""
-        accent = theme.content()
+        """The gradient's three tones, from the accent (graphite: the content colour), drifted to the clock."""
+        accent = theme.accent()
         light = blend(accent, QColor(255, 255, 255), 0.28)
         deep = blend(accent, QColor(0, 0, 0), 0.22)
         e = 0.0 if theme.reduce_motion() else drift(self._t, HUE_SECS)

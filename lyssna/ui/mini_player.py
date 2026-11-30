@@ -510,7 +510,7 @@ class RecMark(QWidget):
             p.setPen(QPen(theme.content(0.2), MEET_RING_STROKE))
             p.drawEllipse(box)
             if self.progress > 0.0:
-                pen = QPen(theme.content(), MEET_RING_STROKE)
+                pen = QPen(theme.accent(), MEET_RING_STROKE)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 p.setPen(pen)
                 p.drawArc(box, 90 * 16, -round(self.progress * 360 * 16))  # from the top, clockwise
@@ -819,8 +819,8 @@ class MiniPlayer(FloatingPanel):
         self.hovers.append(back)
         self._button("back", back)
 
-        play = IconButton("pause.fill", content, diameter=PLAY, fill=theme.content, glow=theme.white_glow, icon_size=20.0,
-                          icon_color=theme.surface, clicked=self._toggle)
+        play = IconButton("pause.fill", content, diameter=PLAY, fill=theme.accent, glow=theme.white_glow, icon_size=20.0,
+                          icon_color=theme.on_accent, clicked=self._toggle)
         _place(play, ((cx - PLAY / 2, y), (PLAY, PLAY)), H)
         self._button("toggle", play)
 
@@ -905,8 +905,8 @@ class MiniPlayer(FloatingPanel):
         self._button("forward", fwd)
         a += DOCK_SKIP + 4
 
-        play = IconButton("pause.fill", main, diameter=DOCK_PLAY, fill=theme.content, glow=theme.white_glow, icon_size=14.0,
-                          icon_color=theme.surface, clicked=self._toggle)
+        play = IconButton("pause.fill", main, diameter=DOCK_PLAY, fill=theme.accent, glow=theme.white_glow, icon_size=14.0,
+                          icon_color=theme.on_accent, clicked=self._toggle)
         _place(play, lay(a, DOCK_PLAY, c - DOCK_PLAY / 2, DOCK_PLAY, L, flat, flip=True), main_h)
         self.hovers.append(play)
         self._button("toggle", play)
@@ -2422,7 +2422,82 @@ def _drop_zone() -> QWidget:
     return zone.panel
 
 
+def _snapshot(widget: QWidget, dpr: float = 2.0):
+    """`widget` (a panel window, its shadow margin and all) drawn on nothing, as a QImage."""
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+
+    widget.ensurePolished()
+    img = QImage(round(widget.width() * dpr), round(widget.height() * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    img.setDevicePixelRatio(dpr)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    widget.render(p, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
+    p.end()
+    widget.hide()
+    widget.deleteLater()
+    QApplication.processEvents()
+    return img
+
+
+class _ThemeSheet(QWidget):
+    """Every theme, one row each on its own surface (the current mode's): the reading card, the
+    dictate capsule, the meeting capsule recording and writing its transcript, and the docked
+    sliver."""
+
+    LABEL_W, GAP, TOP = 96.0, 4.0, 30.0
+    FORMS = (("Reading", lambda: _preview(lambda mp: mp._update(_reading()))),
+             ("Dictating", lambda: _preview(_dictating("right", "locked"))),
+             ("Meeting", lambda: _preview(_meeting("right"))),
+             ("Writing", lambda: _preview(_meeting("right", "processing"))),
+             ("Docked", lambda: _preview(_docked("right"))))
+
+    def __init__(self):
+        super().__init__()
+        from ..menu import THEME_TITLES
+
+        kept = theme.theme_name()
+        self.rows: list[tuple[str, tuple, tuple, list]] = []  # title, surface, content, pictures
+        try:
+            for name, title in THEME_TITLES.items():
+                theme.set_theme(name)
+                pictures = [_snapshot(make()) for _title, make in self.FORMS]
+                self.rows.append((title, theme.surface().getRgb(), theme.content().getRgb(), pictures))
+        finally:
+            theme.set_theme(kept)
+        sizes = [img.deviceIndependentSize() for img in self.rows[0][3]]
+        self.widths = [s.width() for s in sizes]
+        self.row_h = max(max(img.deviceIndependentSize().height() for img in row[3]) for row in self.rows)
+        self.setFixedSize(round(self.LABEL_W + sum(self.widths) + self.GAP * len(sizes) + 12),
+                          round(self.TOP + self.row_h * len(self.rows) + 8))
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.fillRect(self.rect(), theme.surface())
+        font = theme.ui_font(12, "medium")
+        p.setPen(theme.content_dim())
+        x = self.LABEL_W
+        for (title, _make), w in zip(self.FORMS, self.widths, strict=True):
+            theme.draw_text(p, QRectF(x, 8, w, 16), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+                            title, font)
+            x += w + self.GAP
+        for i, (label, back, ink, imgs) in enumerate(self.rows):
+            y = self.TOP + i * self.row_h
+            p.fillRect(QRectF(0, y, self.width(), self.row_h), QColor(*back))
+            p.setPen(QColor(*ink))
+            theme.draw_text(p, QRectF(16, y, self.LABEL_W - 16, self.row_h), Qt.AlignmentFlag.AlignVCenter, label,
+                            theme.ui_font(13, "medium"))
+            x = self.LABEL_W
+            for img, w in zip(imgs, self.widths, strict=True):
+                h = img.deviceIndependentSize().height()
+                p.drawImage(QPointF(x, y + (self.row_h - h) / 2), img)
+                x += w + self.GAP
+        p.end()
+
+
 PREVIEWS = {
+    "themes": _ThemeSheet,
     "player.card": lambda: _preview(lambda mp: mp._update(_reading())),
     "player.card-paused": lambda: _preview(lambda mp: mp._update(_reading("paused"))),
     "player.card-loading": lambda: _preview(lambda mp: mp._update(_reading("loading", 0, 0, 0.0, 0.0, 1.0))),

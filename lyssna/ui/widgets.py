@@ -407,7 +407,7 @@ class _Glide:
 
 
 class ProgressBar(QWidget):
-    """A rounded track (content at 0.15) with a content fill from the left. The fill is never
+    """A rounded track (content at 0.15) with an accent fill from the left. The fill is never
     narrower than the bar is tall, so a just-started reading shows a round dot.
 
     As on the Mac, a new fraction (and a new bar height, when the scrub bar thickens) glides the
@@ -466,7 +466,7 @@ class ProgressBar(QWidget):
         p.fillPath(track, theme.content(0.15))
         fw, fh = self.fill_size()
         p.setClipPath(track)
-        p.fillPath(rounded(QRectF(0, h - fh, fw, fh), fh / 2), theme.content())
+        p.fillPath(rounded(QRectF(0, h - fh, fw, fh), fh / 2), theme.accent())
         p.end()
 
 

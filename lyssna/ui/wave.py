@@ -141,7 +141,7 @@ class WaveView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setOpacity(self.opacity)
-        pen = QPen(theme.content(), STROKE)
+        pen = QPen(theme.accent(), STROKE)  # live: the accent (graphite: the content colour)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)

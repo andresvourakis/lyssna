@@ -6,6 +6,12 @@ colours, so every colour here is a function that reads the current scheme when i
 call them inside paintEvent, never at construction, and a widget follows a light or dark switch
 as soon as it repaints. on_scheme_change tells you when to repaint (FloatingPanel already does).
 
+The same goes for the theme (layout.tokens.THEMES: "orange", "pink", "green", "yellow" on the
+warm oat and forest base, or "classic", the cream and ink look with no accent), which decides
+the surface and content colours and the accent, the colour of what is live (accent()). It is
+set from the config by set_theme and switched live from the menu: a listener of
+on_scheme_change hears about that too, and repaints with the new colours.
+
 Every number comes from layout/tokens.py. Sizes are logical pixels: 13 pt on the Mac is 13 px
 here, which is why the fonts use setPixelSize.
 
@@ -26,17 +32,18 @@ from PySide6.QtWidgets import QWidget
 
 from .. import host
 from .layout.tokens import (
+    ACCENTS,
+    BASES,
     CLEAR_GLOW_ALPHA,
     CONTENT_DIM_ALPHA,
-    CREAM,
     FILL_SOFT_ALPHA,
     HAIRLINE_ALPHA,
-    INK,
-    INK_TEXT,
     PANEL_BG,
     SQUIGGLE_FILL,
     SQUIGGLE_OUTLINE,
+    THEMES,
     WHITE_GLOW_ALPHA,
+    resolve_theme,
 )
 
 log = logging.getLogger("lyssna.ui.theme")
@@ -109,8 +116,8 @@ def set_scheme(scheme: str | None) -> None:
 
 
 def on_scheme_change(callback: Callable[[], None]) -> Callable[[], None]:
-    """Call `callback()` on the GUI thread whenever light or dark mode flips. Returns a function
-    that unsubscribes it."""
+    """Call `callback()` on the GUI thread whenever the colours change: light or dark mode
+    flips, or the theme is switched. Returns a function that unsubscribes it."""
     n = _get_notifier()
     n.changed.connect(callback)
 
@@ -122,6 +129,32 @@ def on_scheme_change(callback: Callable[[], None]) -> Callable[[], None]:
     return unsubscribe
 
 
+on_appearance_change = on_scheme_change  # the same notifier, by the name of what it now covers
+
+
+# -- theme ---------------------------------------------------------------------------------------
+
+# What a bare module draws (the tests, and the app until it reads its config): the classic look.
+_theme = "classic"
+
+
+def theme_name() -> str:
+    """The theme drawn now: one of layout.tokens.THEMES ("orange" ... "classic")."""
+    return _theme
+
+
+def set_theme(name: object) -> str:
+    """Draw in the theme `name` from now on (an unknown one is layout.tokens.DEFAULT_THEME, as the
+    config reads it); listeners repaint. Returns the theme drawn."""
+    global _theme
+    name = resolve_theme(name)
+    if name != _theme:
+        _theme = name
+        if _notifier is not None:
+            _notifier.changed.emit()
+    return name
+
+
 # -- colours -----------------------------------------------------------------------------------
 
 
@@ -131,14 +164,70 @@ def rgba(rgb: tuple[int, int, int], alpha: float = 1.0) -> QColor:
     return QColor.fromRgbF(r / 255, g / 255, b / 255, max(0.0, min(1.0, alpha)))
 
 
+def _base(dark: bool, name: str | None = None) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """The (surface, content) of the theme `name` (the one drawn now) for light or dark mode."""
+    return BASES[THEMES[name or _theme][0]]["dark" if dark else "light"]
+
+
 def surface(alpha: float = 1.0) -> QColor:
-    """Window and card background: cream in light mode, ink in dark."""
-    return rgba(INK if is_dark() else CREAM, alpha)
+    """Window and card background: cream (classic) or oat in light mode, ink or deep forest in
+    dark."""
+    return rgba(_base(is_dark())[0], alpha)
 
 
 def content(alpha: float = 1.0) -> QColor:
-    """Text, icons and the accent: ink in light mode, cream in dark."""
-    return rgba(CREAM if is_dark() else INK_TEXT, alpha)
+    """Text and icons: ink (classic) or forest in light mode, cream or oat in dark."""
+    return rgba(_base(is_dark())[1], alpha)
+
+
+def accent_rgb(dark: bool, name: str | None = None) -> tuple[int, int, int]:
+    """The accent of the theme `name` (the one drawn now) for a light or a dark surface, as 0-255
+    RGB: classic has none and gives its content colour there."""
+    colour = THEMES[name or _theme][1]
+    if colour is None:
+        return _base(dark, name)[1]
+    return ACCENTS[colour][1 if dark else 0]
+
+
+def accent(alpha: float = 1.0) -> QColor:
+    """What is live right now (the dictation and meeting wave, the reading's play disc and
+    progress fill, the download and transcript progress), in the theme's accent for the current
+    surface. In classic it is content(): the monochrome look."""
+    return rgba(accent_rgb(is_dark()), alpha)
+
+
+def accent_on_dark(alpha: float = 1.0) -> QColor:
+    """The accent for something drawn on a fixed dark background (panel_bg) whatever the mode:
+    the accent's dark-surface value."""
+    return rgba(accent_rgb(True), alpha)
+
+
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    """WCAG relative luminance of a 0-255 RGB colour."""
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in rgb)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    """The WCAG contrast ratio of two 0-255 RGB colours (1 to 21)."""
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def on_accent_rgb(dark: bool, name: str | None = None) -> tuple[int, int, int]:
+    """The glyph colour on a disc filled with the accent of the theme `name` (the one drawn now):
+    the surface colour in classic, as always, else whichever of the base's ink and cream stands
+    out more on that accent."""
+    if THEMES[name or _theme][1] is None:
+        return _base(dark, name)[0]
+    fill = accent_rgb(dark, name)
+    cream, ink = _base(False, name)
+    return max((ink, cream), key=lambda c: contrast(c, fill))
+
+
+def on_accent() -> QColor:
+    """The glyph on a disc filled with accent() (the play disc's pause)."""
+    return rgba(on_accent_rgb(is_dark()))
 
 
 def content_dim() -> QColor:
