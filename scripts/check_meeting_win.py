@@ -21,7 +21,10 @@ the transcript. Run by .github/workflows/windows-meeting.yml; it needs an output
         5. a whole meeting through MeetingCapture with the real microphone (the virtual cable's
            input) and the computer's sound: both tracks written, the speech in the "others" track;
         6. the real transcript (Parakeet and the two speaker models, downloaded into the work
-           folder): the spoken words are there, under a speaker other than "Me".
+           folder): the spoken words are there, under a speaker other than "Me";
+        7. call detection: a copy of Python named Zoom.exe records the microphone, and Lyssna's
+           call watch (lyssna/win/calls.py) sees it and the call rules offer to record "Zoom",
+           while Lyssna's own microphone recording is left out; once it stops, it is gone.
 
 The report lists every check and its numbers, and the job summary gets the short form. Exit
 code 1 when a check that must pass did not."""
@@ -578,6 +581,82 @@ def check_device_change(report: Report, player: Player, tones_wav: Path, ref16: 
                 f"track {len(track) / 16000:.2f} s for {got['wall']:.2f} s of wall time; lost: {got['lost']}")
 
 
+FAKE_CALLER = r"""
+import ctypes, sys, time
+from lyssna.win import sysaudio as s
+s._com_enter()
+device = s._default_device(s._enumerator(), s._CAPTURE)
+client = s._out_ptr(device, s._DEVICE_ACTIVATE, "Activate", (ctypes.POINTER(s._GUID), ctypes.c_uint32, ctypes.c_void_p),
+                    ctypes.byref(s._guid(s._IID_IAUDIOCLIENT)), s._CLSCTX_ALL, None)
+mix = s._out_ptr(client, s._CLIENT_GET_MIX_FORMAT, "GetMixFormat")
+s._initialize(client, 0, mix)
+s._out_ptr(client, s._CLIENT_GET_SERVICE, "GetService", (ctypes.POINTER(s._GUID),),
+           ctypes.byref(s._guid(s._IID_IAUDIOCAPTURECLIENT)))
+s._ok(s._vcall(client, s._CLIENT_START), "Start")
+print("recording", flush=True)
+time.sleep(float(sys.argv[1]))
+s._vcall(client, s._CLIENT_STOP)
+print("stopped", flush=True)
+"""
+
+
+def check_calls(report: Report, work: Path) -> None:
+    import shutil
+    import subprocess
+
+    from lyssna import host
+    from lyssna.meeting.calls import CallRules
+    from lyssna.win import calls
+
+    c = report.check("call detection: Zoom.exe recording the microphone is seen, Lyssna's own recording is not")
+    base = Path(getattr(sys, "_base_executable", sys.executable))
+    zoom = base.with_name("Zoom.exe")
+    try:
+        shutil.copyfile(base, zoom)
+    except OSError as e:
+        report.done(c, False, f"could not make {zoom}: {e}")
+        return
+    site = next((p for p in sys.path if p.endswith("site-packages")), "")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), site])}
+    own = host.require("mic").EngineInput()
+    own_rate = 0.0
+    try:
+        own_rate = own.open(lambda chunk, rate: None, lambda: None)
+    except Exception as e:
+        print(f"   Lyssna's own microphone did not open: {e}", flush=True)
+    proc = subprocess.Popen([str(zoom), "-c", FAKE_CALLER, "9"], env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    first = proc.stdout.readline().strip()
+    rules, events, seen = CallRules(), [], []
+    start = time.monotonic()
+    while time.monotonic() - start < 8.0:
+        callers = calls.current()
+        seen.append(callers)
+        event = rules.update(time.monotonic(), callers)
+        if event is not None:
+            events.append((event.kind, event.app))
+        time.sleep(1.0)
+    _out, err = proc.communicate(timeout=30)
+    time.sleep(1.5)
+    after = calls.current()
+    own.close()
+    zoom_seen = any(any(x.bundle_id == "zoom.exe" and x.pid == proc.pid for x in callers) for callers in seen)
+    lyssna_seen = any(any(x.pid == os.getpid() for x in callers) for callers in seen)
+    gone = not any(x.pid == proc.pid for x in after)
+    ok = first == "recording" and zoom_seen and not lyssna_seen and ("offer", "Zoom") in events and gone
+    names = sorted({f"{x.name} ({x.pid})" for callers in seen for x in callers})
+    report.facts["calls"] = {"events": events, "seen": names, "after": [x.name for x in after]}
+    report.done(c, ok, f"Zoom.exe (pid {proc.pid}) said {first!r}; {('stderr: ' + err.strip()[-300:]) if err.strip() else ''}",
+                f"Lyssna's own microphone: {f'recording at {own_rate:.0f} Hz' if own_rate else 'not open'} (pid {os.getpid()})",
+                f"apps seen using the microphone: {names or 'none'}",
+                f"Zoom.exe seen: {zoom_seen}; Lyssna seen: {lyssna_seen}; call rules said: {events or 'nothing'}",
+                f"after Zoom.exe stopped: {[x.name for x in after] or 'nobody'}")
+    try:
+        zoom.unlink()
+    except OSError:
+        pass
+
+
 def check_own_sound(report: Report, tones_wav: Path) -> None:
     c = report.check("the computer's sound leaves out sound played by Lyssna's own process (its read-aloud voice)")
     try:
@@ -829,6 +908,7 @@ def run_checks(args) -> int:
     folder = check_meeting(report, work, player, speech_wav, tones_wav) if speech_wav else None
     if folder is not None and not args.skip_transcript:
         check_transcript(report, folder)
+    check_calls(report, work)
     player.quit()
     report.write()
     print("\n" + ("SOME CHECKS FAILED" if report.failed() else "EVERY CHECK PASSED"), flush=True)
