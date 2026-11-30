@@ -31,10 +31,10 @@ PANEL_BG = (0.10, 0.10, 0.11, 0.96)
 # Everything else the windows draw (dim text, hairlines, soft fills, glows) is the content colour
 # at an alpha, so it follows the base. "classic" is the brand cream and ink above with no accent:
 # the app as it always looked. The other themes share the "warm" base, the website's oat and
-# forest, each with its accent. PANEL_BG and the squiggle's colours are the same in every theme.
+# forest in light mode and oat on a warm near-black in dark, each with its accent. PANEL_BG and the squiggle's colours are the same in every theme.
 WARM_OAT = (0xEE, 0xEA, 0xE3)     # #EEEAE3, the warm light surface and the warm dark text
 WARM_FOREST = (0x22, 0x30, 0x2B)  # #22302B, the warm light text
-WARM_NIGHT = (0x17, 0x20, 0x1C)   # #17201C, the warm dark surface (a deep forest)
+WARM_NIGHT = (0x13, 0x12, 0x10)   # #131210, the warm dark surface (a warm near-black, the website's dark player)
 
 # base: {"light": (surface, content), "dark": (surface, content)}
 BASES: dict[str, dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]]] = {

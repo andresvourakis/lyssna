@@ -61,7 +61,7 @@ def test_the_coloured_themes_share_the_warm_base(scheme):
         assert _rgb(theme.surface()) == WARM_OAT and _rgb(theme.content()) == WARM_FOREST
         assert _rgb(theme.accent()) == ACCENTS[name][0]
         scheme("dark")
-        assert _rgb(theme.surface()) == WARM_NIGHT and _rgb(theme.content()) == WARM_OAT
+        assert _rgb(theme.surface()) == WARM_NIGHT == (0x13, 0x12, 0x10) and _rgb(theme.content()) == WARM_OAT
         assert _rgb(theme.accent()) == ACCENTS[name][1]
         assert _rgb(theme.accent_on_dark()) == ACCENTS[name][1]
         assert _rgb(theme.hairline()) == WARM_OAT  # derived colours follow the base

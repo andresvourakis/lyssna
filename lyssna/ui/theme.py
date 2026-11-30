@@ -170,8 +170,8 @@ def _base(dark: bool, name: str | None = None) -> tuple[tuple[int, int, int], tu
 
 
 def surface(alpha: float = 1.0) -> QColor:
-    """Window and card background: cream (classic) or oat in light mode, ink or deep forest in
-    dark."""
+    """Window and card background: cream (classic) or oat in light mode, ink or a warm
+    near-black in dark."""
     return rgba(_base(is_dark())[0], alpha)
 
 
