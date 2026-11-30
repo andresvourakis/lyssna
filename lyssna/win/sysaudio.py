@@ -6,19 +6,20 @@ How it is built. Process loopback (ActivateAudioInterfaceAsync on the virtual de
 "VAD\\Process_Loopback" with AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, Microsoft's
 "application loopback" API, its ApplicationLoopback sample) records the sound of every app
 except Lyssna's own process tree, so Lyssna's own read-aloud voice is never recorded, as on the
-Mac. Microsoft's documentation says it "is not tied to a specific audio endpoint": plugging in
-headphones or changing the default output mid-meeting changes nothing for it, and when no app
-plays, it delivers silence. Microsoft documents it from Windows 10 build 20348; OBS Studio
+Mac. Microsoft's sample says the capture "is not tied to a specific audio endpoint": plugging
+in headphones or changing the default output mid-meeting changes nothing for it, and when no app
+plays, it delivers silence (both seen on GitHub's Windows machines, Windows Server 2022 and
+2025, by scripts/check_meeting_win.py). Microsoft documents it from Windows 10 build 20348; OBS Studio
 offers its application capture, built on the same call, from build 19041 (Windows 10 2004), and
 so does Lyssna (MIN_BUILD). Older Windows records the microphone alone (AVAILABLE is False).
 The format is asked for (48 kHz, stereo, 16-bit, converted by Windows), as Microsoft's sample
 does. The call answers on a thread of the system's, so a small COM object of ours (an
 IActivateAudioInterfaceCompletionHandler that is also an IAgileObject) is told when it is done.
 
-Why not endpoint loopback (the default output's own loopback stream): it records Lyssna's own
-voice too, follows one device only, and on GitHub's Windows machine it delivered nothing but
-zeros from the virtual sound card while process loopback heard every sound, so it could not be
-proven.
+Why not endpoint loopback (the default output's own loopback stream) as well, for older
+Windows: it records Lyssna's own voice too, follows one device only, and on GitHub's Windows
+machine it delivered nothing but zeros from the virtual sound card while process loopback heard
+every sound, so it could not be proven. Windows before 10 2004 is out of support.
 
 Losing it. When a read fails mid-recording (the audio service restarted), the capture is opened
 again for up to REOPEN_SECONDS; if that fails, on_lost fires, which the meeting turns into
