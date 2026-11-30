@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # Every branch and every tag but the test-* ones (builds for a test download). A tag filter
+  # alone would stop branch pushes, so the branches are named too.
   push:
+    branches: ["**"]
+    tags-ignore: ["test-*"]
   pull_request:
 
 jobs:

@@ -7,6 +7,10 @@ name: Mac compatibility
 on:
   workflow_dispatch:
   push:
+    # GitHub does not apply the path filter to tags, so every tag starts this too; test-* tags
+    # (builds for a test download) do not.
+    branches: ["**"]
+    tags-ignore: ["test-*"]
     paths:
       - .github/workflows/mac-compat.yml
 
