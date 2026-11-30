@@ -17,6 +17,7 @@ from lyssna.ui.layout.tokens import (
     INK,
     INK_TEXT,
     PANEL_BG,
+    SUCCESS,
     THEMES,
     WARM_FOREST,
     WARM_NIGHT,
@@ -375,3 +376,39 @@ def test_fields_take_the_accent_for_focus_and_selection(scheme):
             assert sel is not None and sel != theme.accent() and sel != theme.surface()
             assert css(sel) in selection_style("QLineEdit")
             assert theme.contrast(_rgb(theme.content()), _rgb(sel)) >= 4.5, (name, mode)  # selected text stays readable
+
+
+# -- done and saved ------------------------------------------------------------------------------
+
+
+def test_success_is_the_muted_brand_green_in_the_colour_themes_and_the_system_green_in_classic(scheme):
+    from lyssna.ui import theme, window
+
+    for mode in ("light", "dark"):
+        scheme(mode)
+        theme.set_theme("classic")
+        assert theme.success() == theme.system_color("green") == window.good()
+        assert _rgb(theme.on_success()) == (255, 255, 255)  # the white check, as always
+        assert window.bad() == theme.system_color("red")
+        for name in ("orange", "pink", "green", "yellow"):
+            theme.set_theme(name)
+            fill = SUCCESS[mode == "dark"]
+            assert _rgb(theme.success()) == _rgb(window.good()) == fill, (name, mode)
+            assert window.bad() == theme.system_color("red")  # errors keep the system red
+            assert theme.contrast(_rgb(theme.on_success()), fill) >= 3.0, (name, mode)  # the drawn check
+            assert theme.contrast(_rgb(theme.surface()), fill) >= 3.0, (name, mode)  # the disc, and the Mac's cut-out check
+            assert fill not in {ACCENTS[n][mode == "dark"] for n in ACCENTS if n != "green"}, (name, mode)
+
+
+def test_the_setup_checks_are_drawn_in_the_success_colour(scheme):
+    from lyssna.ui import theme
+    from lyssna.ui.setup_window import StatusRow
+
+    theme.set_theme("orange")
+    for mode in ("light", "dark"):
+        scheme(mode)
+        row = StatusRow("Ready", None)
+        img = _shot(row)
+        colours = {_rgb(QColor(img.pixel(x, y))) for x in range(16) for y in range(img.height())}
+        assert SUCCESS[mode == "dark"] in colours, mode
+        row.deleteLater()

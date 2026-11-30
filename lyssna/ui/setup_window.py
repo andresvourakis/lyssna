@@ -357,12 +357,13 @@ class Tag(QWidget):
 
 
 def _draw_check_disc(p: QPainter, rect: QRectF, color: QColor) -> None:
-    """A filled disc with a check in white: the twin of checkmark.circle.fill."""
+    """A filled disc with a check in theme.on_success() (white in classic): the twin of
+    checkmark.circle.fill."""
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(color)
     p.drawEllipse(rect)
     s = rect.width() * 0.52  # the 13 pt checkmark.circle.fill's check: 6 wide in its 13 disc
-    icons.draw_icon(p, "checkmark", icons.icon_rect(rect.center().x(), rect.center().y(), s), QColor(255, 255, 255), "bold")
+    icons.draw_icon(p, "checkmark", icons.icon_rect(rect.center().x(), rect.center().y(), s), theme.on_success(), "bold")
 
 
 def _draw_pending(p: QPainter, rect: QRectF, color: QColor) -> None:
@@ -383,7 +384,7 @@ def _draw_pending(p: QPainter, rect: QRectF, color: QColor) -> None:
 
 
 class StepIcon(QWidget):
-    """A step's number in a ring, or a green check once the step is done."""
+    """A step's number in a ring, or a green check (theme.success()) once the step is done."""
 
     def __init__(self, number: int, parent: QWidget):
         super().__init__(parent)

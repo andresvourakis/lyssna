@@ -55,6 +55,12 @@ ACCENTS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
     "yellow": ((0xE9, 0xB6, 0x2F), (0xF0, 0xC7, 0x5E)),    # #E9B62F / #F0C75E
 }
 
+# "Done" and "saved" in the colour themes (the setup window's checks and its success notes): a
+# muted brand green for light and for dark surfaces, in place of the Mac's bright system green,
+# which clashes with the warm base. The check drawn on it reaches 3:1. Classic keeps the system
+# green; errors keep the system red in every theme.
+SUCCESS = ((0x45, 0x7F, 0x6A), (0x8F, 0xB8, 0xA8))   # #457F6A / #8FB8A8
+
 # The themes a user chooses from (`ui.theme`), in the menu's order: (base, accent), None for no
 # accent (the content colour, the monochrome look).
 THEMES: dict[str, tuple[str, str | None]] = {

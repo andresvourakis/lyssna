@@ -68,12 +68,13 @@ def ink_left(font, text: str) -> float:
 #
 # The Mac uses systemGreen and systemRed for success and error, which shift a little in dark
 # mode and between macOS versions: theme.system_color resolves them as the system does, and
-# gives the Mac's values on Windows.
+# gives the Mac's values on Windows. The colour themes draw success in their muted brand green
+# instead (theme.success()); errors keep the system red everywhere.
 
 
 def good() -> QColor:
-    """Success: the Mac's systemGreen."""
-    return theme.system_color("green")
+    """Success: theme.success(), the Mac's systemGreen in classic."""
+    return theme.success()
 
 
 def bad() -> QColor:

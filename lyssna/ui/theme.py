@@ -41,6 +41,7 @@ from .layout.tokens import (
     PANEL_BG,
     SQUIGGLE_FILL,
     SQUIGGLE_OUTLINE,
+    SUCCESS,
     THEMES,
     WHITE_GLOW_ALPHA,
     resolve_theme,
@@ -336,6 +337,40 @@ def symbol_image(name: str, size: float, weight: str, color: QColor, dpr: float)
     name the system lacks, and under use_fonts("windows")."""
     return (_forced or host.appearance).symbol_image(name, size, weight, (color.red(), color.green(), color.blue(),
                                                                           round(color.alphaF(), 4)), dpr)
+
+
+WHITE = (255, 255, 255)
+
+
+def success_rgb(dark: bool, name: str | None = None) -> tuple[int, int, int] | None:
+    """The colour of "done" in the theme `name` (the one drawn now) for a light or a dark surface,
+    as 0-255 RGB: the muted brand green of the colour themes, None in classic (the system's
+    green, see success())."""
+    if not has_accent(name):
+        return None
+    return SUCCESS[1 if dark else 0]
+
+
+def success() -> QColor:
+    """Done and saved: the setup window's checks and its success notes. The muted brand green in
+    the colour themes; the Mac's system green in classic, as always. Errors stay
+    system_color("red") in every theme."""
+    rgb = success_rgb(is_dark())
+    return system_color("green") if rgb is None else rgba(rgb)
+
+
+def on_success_rgb(dark: bool, name: str | None = None) -> tuple[int, int, int]:
+    """The check drawn on a success() disc: white in classic, as always; in the colour themes
+    whichever of white and the base's forest stands out more on the green."""
+    fill = success_rgb(dark, name)
+    if fill is None:
+        return WHITE
+    return max((WHITE, _base(False, name)[1]), key=lambda c: contrast(c, fill))
+
+
+def on_success() -> QColor:
+    """The check on a filled success() disc where the interface draws it itself (Windows)."""
+    return rgba(on_success_rgb(is_dark()))
 
 
 def panel_border() -> QColor:
