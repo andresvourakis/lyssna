@@ -56,6 +56,15 @@ def run(rules, start, stop, callers, step=2.0, **kw):
     (C("org.mozilla.plugincontainer", "org.mozilla.firefox"), "Firefox"),
     (C("com.brave.Browser.helper", "com.brave.Browser"), "Brave"),
     (C("US.ZOOM.XOS"), "Zoom"),                                             # bundle ids compare without case
+    # Windows: executables, and a WebView2 page by the app that started it
+    (C("zoom.exe"), "Zoom"),
+    (C("ms-teams.exe"), "Microsoft Teams"),
+    (C("msedgewebview2.exe", "ms-teams.exe"), "Microsoft Teams"),
+    (C("chrome.exe"), "Chrome"),
+    (C("msedge.exe"), "Edge"),
+    (C("firefox.exe"), "Firefox"),
+    (C("slack.exe"), "Slack"),
+    (C("ciscocollabhost.exe"), "Webex"),
 ])
 def test_known_call_apps_and_their_helpers(caller, name):
     assert call_app(caller) == name
@@ -71,6 +80,10 @@ def test_known_call_apps_and_their_helpers(caller, name):
     C("com.microsoft.teamsfoo"),
     C("com.apple.QuickTimePlayerX"),
     C("io.github.andresvourakis.lyssna"),
+    C("python.exe"),                                         # Windows: a script
+    C("msedgewebview2.exe", "outlook.exe"),                  # ...a WebView2 page in a mail app
+    C("msedgewebview2.exe"),                                 # ...or in an app not known
+    C("lyssna.exe"),
 ])
 def test_other_apps_never_count(caller):
     assert call_app(caller) is None

@@ -232,17 +232,35 @@ def no_computer_sound_check(request, monkeypatch):
     monkeypatch.setattr(sysaudio, "_tcc", {})
 
 
+class _NoCalls:
+    """host.calls on a computer that cannot tell which apps use the microphone."""
+
+    AVAILABLE = False
+
+    @staticmethod
+    def current(backend=None) -> list:
+        return []
+
+    class Watcher:
+        def __init__(self, on_change, interval: float = 2.0, *, every_poll: bool = False, backend=None):
+            self.on_change = on_change
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+
 @pytest.fixture(autouse=True)
 def no_call_watch(request, monkeypatch):
-    """Outside the Mac's own call-watch tests, which apps use the microphone is never read from
-    the system: host.calls is the Windows stub (nothing available, a Watcher that does nothing),
-    so no test polls Core Audio and the Settings menu reads the same on every computer. A test
-    that needs calls sets host.calls to a fake of its own."""
-    from lyssna.win import calls as stub
-
-    if request.node.module.__name__.endswith("test_mac_calls"):
+    """Outside the call-watch twins' own tests, which apps use the microphone is never read
+    from the system: host.calls has nothing available and a Watcher that does nothing, so no
+    test polls Core Audio or Windows' audio sessions and the Settings menu reads the same on
+    every computer. A test that needs calls sets host.calls to a fake of its own."""
+    if request.node.module.__name__.endswith(("test_mac_calls", "test_win_calls")):
         return
-    monkeypatch.setattr(host, "calls", stub, raising=False)
+    monkeypatch.setattr(host, "calls", _NoCalls, raising=False)
 
 
 @pytest.fixture(autouse=True)

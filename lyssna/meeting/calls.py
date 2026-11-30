@@ -4,6 +4,8 @@ the controller feeds that here with the time.
 
 Which apps make calls. A table of bundle ids (CALL_APPS), each matching itself and anything
 under it (`com.google.Chrome` matches `com.google.Chrome.helper`, never `com.google.Chromex`).
+On Windows the "bundle id" is the executable's file name in lower case (`zoom.exe`), and the
+table has those too.
 A caller is matched on the bundle id of the app responsible for it first, then on its own: a
 browser holds the microphone in a helper process, and Safari in the WebKit GPU process that
 every WebKit app has a copy of, so only the responsible app tells Safari from a mail preview.
@@ -54,6 +56,21 @@ CALL_APPS: dict[str, str] = {
     "org.mozilla.firefoxdeveloperedition": "Firefox",
     "org.mozilla.nightly": "Firefox",
     "com.brave.Browser": "Brave",
+    # Windows: the executables that hold the microphone. A WebView2 app's pages run in
+    # msedgewebview2.exe, which carries the app's executable as its app bundle id (lyssna/win/calls.py).
+    "zoom.exe": "Zoom",
+    "ms-teams.exe": "Microsoft Teams",             # the new app
+    "teams.exe": "Microsoft Teams",                # the classic one
+    "slack.exe": "Slack",
+    "ciscocollabhost.exe": "Webex",                # the Webex app
+    "atmgr.exe": "Webex",                          # Webex Meetings
+    "discord.exe": "Discord",
+    "whatsapp.exe": "WhatsApp",
+    "chrome.exe": "Chrome",
+    "msedge.exe": "Edge",
+    "firefox.exe": "Firefox",
+    "brave.exe": "Brave",
+    "arc.exe": "Arc",
 }
 
 _BY_PREFIX = sorted(((k.lower(), v) for k, v in CALL_APPS.items()), key=lambda kv: -len(kv[0]))  # longest first
