@@ -281,3 +281,97 @@ def test_the_theme_sheet_and_every_preview_draw_in_any_theme(qapp, tmp_path):
     files = preview.shots(tmp_path, names)
     assert {f.name for f in files} == {f"{n}-{s}.png" for n in names for s in ("light", "dark")}
     assert theme.theme_name() == "yellow"  # the sheet puts the theme back after drawing each one
+
+
+# -- the accent in the windows -------------------------------------------------------------------
+
+
+def _shot(widget) -> QImage:
+    from PySide6.QtCore import QPoint
+
+    img = QImage(widget.size(), QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    p = QPainter(img)
+    widget.render(p, QPoint(0, 0))
+    p.end()
+    return img
+
+
+def _controls():
+    """The library's switch, the setup window's chosen tab and a primary button, built in the
+    theme drawn now, each with the point inside its accent fill clear of its label."""
+    from PySide6.QtWidgets import QWidget
+
+    from lyssna.ui.library_window import Segments
+    from lyssna.ui.setup_window import TabButton
+    from lyssna.ui.widgets import PillButton
+
+    host = QWidget()
+    seg = Segments(["Dictations", "Meetings", "Dictionary"], lambda i: None, host)
+    tab = TabButton("Listen", host)
+    tab.resize(160, 40)
+    tab.setChecked(True)
+    pill = PillButton("Done", host, primary=True)
+    return host, [(seg, (8, seg.height() // 2)), (tab, (6, 20)), (pill, (6, pill.height() // 2))]
+
+
+@pytest.mark.parametrize("name", ["orange", "pink", "green", "yellow"])
+def test_the_chosen_tab_and_the_primary_button_take_the_accent(scheme, name):
+    from lyssna.ui import theme
+
+    theme.set_theme(name)
+    for mode in ("light", "dark"):
+        scheme(mode)
+        host, controls = _controls()
+        fill = _rgb(theme.accent())
+        label = _rgb(theme.on_accent())
+        assert theme.contrast(label, fill) >= 3.0, (name, mode)
+        for widget, (x, y) in controls:
+            img = _shot(widget)
+            got = _rgb(QColor(img.pixel(x, y)))
+            assert max(abs(a - b) for a, b in zip(got, fill, strict=True)) <= 2, (name, mode, type(widget).__name__, got)
+            colours = {_rgb(QColor(img.pixel(i, j))) for i in range(img.width()) for j in range(img.height())}
+            assert label in colours, (name, mode, type(widget).__name__)  # the label in on_accent
+        host.deleteLater()
+
+
+def test_pressed_primary_darkens_on_the_accent(scheme):
+    from lyssna.ui import theme
+    from lyssna.ui.widgets import PillButton
+
+    theme.set_theme("yellow")
+    scheme("light")
+    pill = PillButton("Done", None, primary=True)
+    rest = _rgb(QColor(_shot(pill).pixel(6, pill.height() // 2)))
+    pill.set_pressed(True)
+    down = _rgb(QColor(_shot(pill).pixel(6, pill.height() // 2)))
+    assert sum(down) < sum(rest) - 30  # visibly darker, not washed out
+    pill.deleteLater()
+
+
+def test_classic_keeps_the_content_colour_on_the_tab_and_the_button(scheme):
+    from lyssna.ui import theme
+
+    for mode in ("light", "dark"):
+        scheme(mode)
+        host, controls = _controls()
+        for widget, (x, y) in controls:
+            assert _rgb(QColor(_shot(widget).pixel(x, y))) == _rgb(theme.content()), (mode, type(widget).__name__)
+        assert theme.on_accent() == theme.surface() and theme.accent_pressed() == theme.surface(0.18)
+        assert theme.field_focus(0.45) == theme.content(0.45) and theme.field_selection() is None
+        host.deleteLater()
+
+
+def test_fields_take_the_accent_for_focus_and_selection(scheme):
+    from lyssna.ui import theme
+    from lyssna.ui.window import css, selection_style
+
+    for name in ("orange", "pink", "green", "yellow"):
+        theme.set_theme(name)
+        for mode in ("light", "dark"):
+            scheme(mode)
+            assert theme.field_focus(0.45) == theme.accent()
+            sel = theme.field_selection()
+            assert sel is not None and sel != theme.accent() and sel != theme.surface()
+            assert css(sel) in selection_style("QLineEdit")
+            assert theme.contrast(_rgb(theme.content()), _rgb(sel)) >= 4.5, (name, mode)  # selected text stays readable

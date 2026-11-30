@@ -89,7 +89,12 @@ def css(color: QColor) -> str:
 def selection_style(selector: str) -> str:
     """Style sheet rules that show selected text in a field as the Mac's fields do: on the
     user's highlight colour while the window is active, on the system's grey when it is not,
-    in the system's selected text colour (theme.system_color)."""
+    in the system's selected text colour (theme.system_color). In the colour themes the active
+    highlight is the accent over the surface instead, under the content colour (theme.field_selection)."""
+    tinted = theme.field_selection()
+    if tinted is not None:
+        return (f" {selector} {{ selection-background-color: {css(tinted)}; selection-color: {css(theme.content())}; }}"
+                f" {selector}:!active {{ selection-background-color: {css(theme.system_color('selection_inactive'))}; }}")
     return (f" {selector} {{ selection-background-color: {css(theme.system_color('selection'))};"
             f" selection-color: {css(theme.system_color('selected_text'))}; }}"
             f" {selector}:!active {{ selection-background-color: {css(theme.system_color('selection_inactive'))}; }}")

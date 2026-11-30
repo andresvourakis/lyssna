@@ -283,10 +283,11 @@ DISABLED_TITLE_ALPHA = 0.5
 
 class PillButton(QPushButton):
     """A pill-shaped push button in the brand colours, the twin of PillButton in
-    legacy/ui/setup_window.py: primary is a content pill with surface text (13 medium), secondary a
-    fill_soft pill with a hairline border and content text (13 regular). Pressed, a light veil
-    lies over it. A real QPushButton underneath for the keyboard and accessibility; it takes no
-    focus unless focusable=True (in a normal window, never in a floating panel)."""
+    legacy/ui/setup_window.py: primary is an accent pill with on_accent text (13 medium: the content
+    colour and surface text in classic), secondary a fill_soft pill with a hairline border and
+    content text (13 regular). Pressed, a veil lies over it (theme.accent_pressed on a primary).
+    A real QPushButton underneath for the keyboard and accessibility; it takes no focus unless
+    focusable=True (in a normal window, never in a floating panel)."""
 
     def __init__(self, title: str, parent: QWidget | None = None, *, primary: bool = False,
                  clicked: Callable[[], None] | None = None, focusable: bool = False):
@@ -328,19 +329,19 @@ class PillButton(QPushButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = rounded(r, r.height() / 2)
-        p.fillPath(path, theme.content() if self.primary else theme.fill_soft())
+        p.fillPath(path, theme.accent() if self.primary else theme.fill_soft())
         if not self.primary:
             p.setPen(QPen(theme.hairline(), 1.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
         if self.isDown():
-            p.fillPath(path, theme.surface(0.18) if self.primary else theme.content(0.08))
+            p.fillPath(path, theme.accent_pressed() if self.primary else theme.content(0.08))
         if self.hasFocus():
             ring = QRectF(self.rect()).adjusted(1, 1, -1, -1)
             p.setPen(QPen(theme.content(0.45), 2.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(rounded(ring, ring.height() / 2))
-        title = theme.surface() if self.primary else theme.content()
+        title = theme.on_accent() if self.primary else theme.content()
         if not self.isEnabled():
             title.setAlphaF(title.alphaF() * DISABLED_TITLE_ALPHA)
         p.setPen(title)

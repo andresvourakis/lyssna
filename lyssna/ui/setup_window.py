@@ -207,7 +207,8 @@ class Radio(QRadioButton):
 
 class TabButton(QRadioButton):
     """One segment of the Listen / Dictate switch: the tab's name and a small status, on a
-    content fill with surface text when chosen, bare dim text when not. A real radio button
+    accent fill with on_accent text when chosen (content and surface in classic), bare dim text
+    when not. A real radio button
     underneath (the two sit in one exclusive group, so arrow keys move between them and a
     screen reader reads a radio group); the whole segment takes the click."""
 
@@ -243,7 +244,7 @@ class TabButton(QRadioButton):
         on = self.isChecked()
         path = rounded(QRectF(self.rect()), SEG_RADIUS)
         if on:
-            p.fillPath(path, theme.content())
+            p.fillPath(path, theme.accent())
         if self.hasFocus():
             p.setPen(QPen(theme.content(0.45), 2.0))
             p.drawPath(rounded(QRectF(self.rect()).adjusted(1, 1, -1, -1), SEG_RADIUS - 1))
@@ -254,10 +255,10 @@ class TabButton(QRadioButton):
         sw = theme.text_width(status, small) if status else 0.0
         x = (self.width() - nw - sw) / 2
         base = (self.height() - fb.height()) / 2 + fb.ascent()  # one line: both runs share a baseline
-        p.setPen(theme.surface() if on else theme.content_dim())
+        p.setPen(theme.on_accent() if on else theme.content_dim())
         theme.draw_text_at(p, x, base, name, big)
         if status:
-            p.setPen(theme.surface(0.75) if on else theme.content(0.45))
+            p.setPen(theme.on_accent(0.75) if on else theme.content(0.45))
             theme.draw_text_at(p, x + nw, base, status, small)
         p.end()
 
@@ -689,7 +690,7 @@ class KeyField(QLineEdit):
             f" border: 1px solid {css(_on_surface(theme.hairline()))}; border-radius: {round(FIELD_RADIUS)}px; padding: 0 7px;"
             + (f" lineedit-password-character: {theme.secure_bullet()};" if theme.secure_bullet() else "")
             + f" }}{selection_style('QLineEdit')}"
-            f" QLineEdit:focus {{ border-color: {css(_on_surface(theme.content(0.45)))}; }}"
+            f" QLineEdit:focus {{ border-color: {css(_on_surface(theme.field_focus(0.45)))}; }}"
             f" QLineEdit:disabled {{ color: {css(theme.content(DISABLED_FIELD_ALPHA))}; }}")
 
 

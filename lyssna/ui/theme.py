@@ -48,6 +48,9 @@ from .layout.tokens import (
 
 log = logging.getLogger("lyssna.ui.theme")
 
+ACCENT_PRESSED_ALPHA = 0.14    # black over an accent-filled control while it is pressed
+ACCENT_SELECTION_ALPHA = 0.35  # the accent over the surface behind selected text
+
 # -- light and dark ----------------------------------------------------------------------------
 
 _override: str | None = None  # "light" or "dark" forced by set_scheme (the preview), None to follow the system
@@ -225,9 +228,49 @@ def on_accent_rgb(dark: bool, name: str | None = None) -> tuple[int, int, int]:
     return max((ink, cream), key=lambda c: contrast(c, fill))
 
 
-def on_accent() -> QColor:
-    """The glyph on a disc filled with accent() (the play disc's pause)."""
-    return rgba(on_accent_rgb(is_dark()))
+def on_accent(alpha: float = 1.0) -> QColor:
+    """The glyph or label on a fill of accent() (the play disc's pause, the chosen tab's name,
+    the primary button's title)."""
+    return rgba(on_accent_rgb(is_dark()), alpha)
+
+
+# -- the accent in the windows ------------------------------------------------------------------
+#
+# As the Mac's own accent colour setting does, the colour themes tint the few controls that say
+# "this one": the chosen segment of a switch and the one primary button of a window or state are
+# filled with accent() and labelled in on_accent(), and text fields take it for their selection
+# and focus. Classic keeps the content colour there (accent() is content() in classic, on_accent()
+# its surface), so it looks as it always did.
+
+
+def has_accent(name: str | None = None) -> bool:
+    """Does the theme `name` (the one drawn now) have an accent? Classic has none."""
+    return THEMES[name or _theme][1] is not None
+
+
+def accent_pressed() -> QColor:
+    """The veil laid over a control filled with accent() while it is pressed: in the colour
+    themes a slight darkening, which shows on every accent; in classic the light veil it always
+    had on its content fill."""
+    return QColor.fromRgbF(0.0, 0.0, 0.0, ACCENT_PRESSED_ALPHA) if has_accent() else surface(0.18)
+
+
+def field_focus(alpha: float) -> QColor:
+    """The hairline round a text field that has focus: the accent in the colour themes, the
+    content colour at `alpha` in classic."""
+    return accent() if has_accent() else content(alpha)
+
+
+def field_selection() -> QColor | None:
+    """The background of selected text in a field of an active window: the accent laid over the
+    surface at ACCENT_SELECTION_ALPHA, as a solid colour, in the colour themes; None in classic
+    (the system's own highlight colour)."""
+    if not has_accent():
+        return None
+    a, s = accent(), surface()
+    f = ACCENT_SELECTION_ALPHA
+    return QColor.fromRgbF(*(x * f + y * (1 - f) for x, y in ((a.redF(), s.redF()), (a.greenF(), s.greenF()),
+                                                                (a.blueF(), s.blueF()))))
 
 
 def content_dim() -> QColor:

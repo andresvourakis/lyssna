@@ -67,7 +67,7 @@ log = logging.getLogger("lyssna.ui.library")
 
 
 class Segments(QWidget):
-    """The switch: the sections' titles in one track, a filled capsule on the chosen one that
+    """The switch: the sections' titles in one track, an accent capsule on the chosen one that
     slides to another in SEG_SLIDE seconds, easing out, and a soft capsule under the cursor on
     the others. `on_change(index)` runs when the user picks one. `tips` are the titles' tooltips
     (each with its key)."""
@@ -168,9 +168,9 @@ class Segments(QWidget):
             p.fillPath(rounded(r, r.height() / 2), theme.content(LB.SWITCH_HOVER_ALPHA))
         x, w = self.pos_
         cap = QRectF(x + SEG_INSET, SEG_INSET, w - 2 * SEG_INSET, SEG_H - 2 * SEG_INSET)
-        p.fillPath(rounded(cap, cap.height() / 2), theme.content())
+        p.fillPath(rounded(cap, cap.height() / 2), theme.accent())
         for i, title in enumerate(self.titles):
-            p.setPen(theme.surface() if i == self.selected else theme.content())
+            p.setPen(theme.on_accent() if i == self.selected else theme.content())
             theme.draw_text(p, QRectF(self.lefts[i], 0, self.widths[i], SEG_H), Qt.AlignmentFlag.AlignCenter, title, self.font_)
         p.end()
 

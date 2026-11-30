@@ -260,7 +260,7 @@ class FieldBox(QWidget):
         r = QRectF(self.rect())
         p.fillPath(rounded(r, FIELD_RADIUS), theme.fill_soft())
         if self.focused:
-            p.setPen(QPen(theme.content(FOCUS_ALPHA), 1.0))
+            p.setPen(QPen(theme.field_focus(FOCUS_ALPHA), 1.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(rounded(r.adjusted(0.5, 0.5, -0.5, -0.5), FIELD_RADIUS - 0.5))
         if self.icon:
