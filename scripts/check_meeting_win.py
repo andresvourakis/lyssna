@@ -292,6 +292,101 @@ def judge_tones(c: Check, got: dict, ref16: np.ndarray, report: Report, key: str
     return ok
 
 
+def probe_endpoints(play) -> list[str]:
+    """Each output's endpoint loopback and the default input's own capture, opened directly
+    with WASAPI while `play()` plays the tones: how many buffers came, how many were flagged
+    silent, and the peak. Tells whether this machine's devices stream at all."""
+    import ctypes
+
+    from lyssna.win import sysaudio as s
+
+    lines: list[str] = []
+    stop = threading.Event()
+    results: dict[str, dict] = {}
+
+    def open_client(device: int, loopback: bool):
+        client = s._out_ptr(device, s._DEVICE_ACTIVATE, "IMMDevice::Activate",
+                            (ctypes.POINTER(s._GUID), ctypes.c_uint32, ctypes.c_void_p),
+                            ctypes.byref(s._guid(s._IID_IAUDIOCLIENT)), s._CLSCTX_ALL, None)
+        mix = s._out_ptr(client, s._CLIENT_GET_MIX_FORMAT, "GetMixFormat")
+        w = s._WAVEFORMATEX.from_address(mix)
+        block = w.nBlockAlign
+        s._initialize(client, s._LOOPBACK if loopback else 0, mix)
+        s._dll("ole32").CoTaskMemFree(mix)
+        capture = s._out_ptr(client, s._CLIENT_GET_SERVICE, "GetService", (ctypes.POINTER(s._GUID),),
+                             ctypes.byref(s._guid(s._IID_IAUDIOCAPTURECLIENT)))
+        s._ok(s._vcall(client, s._CLIENT_START), "Start")
+        return client, capture, block
+
+    def run() -> None:
+        owed = s._com_enter()
+        enumerator = s._enumerator()
+        opened = []
+        try:
+            for flow, loopback in ((s._RENDER, True), (s._CAPTURE, False)):
+                devices = s._out_ptr(enumerator, 3, "EnumAudioEndpoints", (ctypes.c_int, ctypes.c_uint32), flow, 1)
+                count = ctypes.c_uint32()
+                s._vcall(devices, 3, (ctypes.POINTER(ctypes.c_uint32),), ctypes.byref(count))
+                for i in range(count.value):
+                    device = s._out_ptr(devices, 4, "Item", (ctypes.c_uint32,), i)
+                    key = f"{'loopback of output' if loopback else 'input'} {s._device_id(device)[-12:]}"
+                    try:
+                        opened.append((key,) + open_client(device, loopback))
+                        results[key] = {"buffers": 0, "silent": 0, "peak": 0.0}
+                    except Exception as e:
+                        results[key] = {"error": f"{type(e).__name__}: {e}"}
+                    s._release(device)
+                s._release(devices)
+            ready.set()
+            size, data, frames, flags = ctypes.c_uint32(), ctypes.c_void_p(), ctypes.c_uint32(), ctypes.c_uint32()
+            pos, qpc = ctypes.c_uint64(), ctypes.c_uint64()
+            args = (ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+                    ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64))
+            while not stop.is_set():
+                for key, client, capture, block in opened:
+                    r = results[key]
+                    while True:
+                        if s._vcall(capture, 5, (ctypes.POINTER(ctypes.c_uint32),), ctypes.byref(size)) < 0 or not size.value:
+                            break
+                        if s._vcall(capture, 3, args, ctypes.byref(data), ctypes.byref(frames), ctypes.byref(flags),
+                                    ctypes.byref(pos), ctypes.byref(qpc)) != 0:
+                            break
+                        r["buffers"] += 1
+                        if flags.value & 2:
+                            r["silent"] += 1
+                        elif data.value and frames.value:
+                            x = np.frombuffer(ctypes.string_at(data.value, frames.value * block), dtype="<f4")
+                            r["peak"] = max(r["peak"], float(np.max(np.abs(x))) if x.size else 0.0)
+                        s._vcall(capture, 4, (ctypes.c_uint32,), frames.value)
+                time.sleep(0.01)
+        except Exception as e:
+            results["failure"] = {"error": f"{type(e).__name__}: {e}"}
+            ready.set()
+        finally:
+            for _key, client, capture, _block in opened:
+                s._vcall(client, s._CLIENT_STOP)
+                s._release(capture)
+                s._release(client)
+            s._release(enumerator)
+            if owed:
+                s._dll("ole32").CoUninitialize()
+
+    ready = threading.Event()
+    t = threading.Thread(target=run)
+    t.start()
+    ready.wait(10)
+    time.sleep(0.5)
+    try:
+        play()
+    except Exception as e:
+        lines.append(f"playing failed: {type(e).__name__}: {e}")
+    time.sleep(0.5)
+    stop.set()
+    t.join(10)
+    lines += [f"{key}: {value}" for key, value in results.items()]
+    return lines
+
+
 def check_own_sound(report: Report, mode: str, tones_wav: Path, expect_heard: bool) -> None:
     c = report.check(f"{mode} loopback {'records' if expect_heard else 'leaves out'} sound played by Lyssna's own process",
                      must_pass=True)
@@ -527,6 +622,10 @@ def run_checks(args) -> int:
     report.done(c, player.wait_ready(), f"{player.folder}")
     if report.failed():
         return 1
+
+    c = report.check("every device opened directly while the tones play (assumes 32-bit float mix formats)",
+                     must_pass=False)
+    report.done(c, None, *probe_endpoints(lambda: player.play(tones_wav)))
 
     for mode in ("process", "endpoint"):
         c = report.check(f"{mode} loopback records the tones another process plays")

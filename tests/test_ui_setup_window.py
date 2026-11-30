@@ -81,13 +81,14 @@ def make(qapp, ctl, machine, monkeypatch):
         mac = system == "mac"
         monkeypatch.setattr(host, "NEEDS_ACCESSIBILITY", mac)
         monkeypatch.setattr(host, "HAS_GLOBE_KEY", mac)
+        monkeypatch.setattr(host, "SYSAUDIO_NEEDS_PERMISSION", mac)
         monkeypatch.setattr(host, "DEVICE", "Mac" if mac else "PC")
         if mac:  # the Mac's dictation key (fn, no double tap), whatever this computer's default is
             ctl.cfg = config.update(**{"dictation.hotkey": "fn", "dictation.double_tap": False})
         # The computer's sound as each system answers before it is asked: a Mac from 14.2 has not
-        # asked yet, a PC cannot record it. Whatever this computer is.
+        # asked yet, a PC records it with nothing to ask. Whatever this computer is.
         monkeypatch.setattr(ctl, "computer_sound_status",
-                            lambda: ctl.sound if ctl.sound is not None else "undetermined" if mac else "unavailable")
+                            lambda: ctl.sound if ctl.sound is not None else "undetermined" if mac else "granted")
         w = SetupWindow(ctl)
         w.taps_ok = lambda: taps_ok
         w.accessibility_trusted = machine.accessibility_trusted
@@ -1271,17 +1272,20 @@ def test_the_call_line_follows_ask_to_record_calls(meetings, ctl, monkeypatch):
     assert len(meetings.calls_note.lines()) == 1
 
 
-def test_meetings_on_a_pc_record_only_the_microphone(make, ctl, monkeypatch):
-    from lyssna.ui.layout.setup import MIC_ONLY_PC
+def test_meetings_on_a_pc_record_the_computer_sound_with_nothing_to_allow(make, ctl):
+    from lyssna.ui.layout.setup import COMPUTER_SOUND_NO_PERMISSION, COMPUTER_SOUND_RECORDED
     from lyssna.ui.setup_window import MEETINGS
 
-    monkeypatch.setattr(ctl, "calls_available", lambda: True)  # even so, a PC's window promises no call offer
     w = make("pc")
     w._select_tab(MEETINGS)
-    assert MIC_ONLY_PC == "On Windows only the microphone is recorded for now, so the transcript holds only what you say."
-    assert shown(w.mic_row) and shown(w.mic_only) and w.mic_only.value() == MIC_ONLY_PC
-    assert not shown(w.sound_row) and not shown(w.sound_why) and not shown(w.sound_allow)
-    assert w.mic_row.y() < w.mic_only.y() < w.msep1.y()
+    assert COMPUTER_SOUND_RECORDED == "The computer's sound is recorded too"
+    assert COMPUTER_SOUND_NO_PERMISSION == ("So Lyssna can hear the other people in the call. "
+                                            "Windows asks no permission for this.")
+    assert shown(w.mic_row) and shown(w.sound_row) and shown(w.sound_why) and not shown(w.mic_only)
+    assert w.sound_row.label.value() == COMPUTER_SOUND_RECORDED and w.sound_row.done
+    assert w.sound_why.value() == COMPUTER_SOUND_NO_PERMISSION
+    assert not shown(w.sound_allow) and not shown(w.sound_settings)
+    assert w.mic_row.y() < w.sound_row.y() < w.sound_why.y() < w.msep1.y()
     assert w.micon1.done and w.tab_meetings.status == "1 step left"  # the microphone alone decides
     assert w.meeting_keys.labels == ["Ctrl", "Alt", "M"] if sys.platform == "win32" else w.meeting_keys.labels
     ctl.mic = "undetermined"

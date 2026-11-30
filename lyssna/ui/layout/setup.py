@@ -12,9 +12,11 @@ COMPUTER_SOUND_ALLOWED = "Computer sound allowed"
 COMPUTER_SOUND_ASK = "Allow the computer's sound"
 COMPUTER_SOUND_OFF = "Computer sound is off. Turn it on in Settings."
 COMPUTER_SOUND_WHY = "So Lyssna can hear the other people in the call."
-# Where the computer's sound cannot be recorded: on Windows (for now), and on a Mac before 14.2.
-MIC_ONLY_PC = "On Windows only the microphone is recorded for now, so the transcript holds only what you say."
-MIC_ONLY_MAC = ("On this Mac only the microphone is recorded, so the transcript holds only what you say. "
+# Where the system asks no permission for the computer's sound (Windows): the row is done from the start.
+COMPUTER_SOUND_RECORDED = "The computer's sound is recorded too"
+COMPUTER_SOUND_NO_PERMISSION = "So Lyssna can hear the other people in the call. Windows asks no permission for this."
+# Where the computer's sound cannot be recorded: on a Mac before 14.2.
+MIC_ONLY_MAC =("On this Mac only the microphone is recorded, so the transcript holds only what you say. "
                 "Recording the computer's sound needs macOS 14.2 or later.")
 
 W = 540.0          # window content width
