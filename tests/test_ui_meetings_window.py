@@ -927,19 +927,25 @@ def test_a_real_click_with_a_little_travel_chooses_the_row(shown):
 
 def test_ten_alternating_real_clicks_each_choose_their_row_quickly(shown, caplog):
     import logging
+    import statistics
     import time
 
     w = shown
     caplog.set_level(logging.INFO, logger="lyssna.ui.meetings")
-    slowest = 0.0
+    took = []
     for i in range(10):
         row = w.rows()[(2, 1, 3, 0)[i % 4]]
         t0 = time.perf_counter()
         click(row, travel=(1, 1))
-        slowest = max(slowest, time.perf_counter() - t0)
+        took.append(time.perf_counter() - t0)
         assert w.selected_id() == row.meeting_id, i
         assert w.title_view.text == w._store().get(row.meeting_id).title  # the header follows, empty meetings too
-    assert slowest < 0.05  # a few ms here; generous for slow CI
+    # The regression this guards made every click take hundreds of ms. A few ms here; the median
+    # ignores one click that a shared CI machine stalls (0.13 s was seen once on GitHub's Mac),
+    # and the slowest click still has to stay well under the regression's time.
+    took.sort()
+    assert statistics.median(took) < 0.05, took
+    assert took[-1] < 0.3, took
     released = [r.getMessage() for r in caplog.records if "release on row" in r.getMessage()]
     assert len(released) == 10 and all("same row widget True" in m and "inside True" in m for m in released)
 
