@@ -122,7 +122,7 @@ macOS also uses fn as the Globe key. Set **System Settings > Keyboard > Press Gl
 
 **In the cloud, with your own keys.** If you dictate many names or unusual words, cloud engines do better: OpenAI or Inworld for speech to text and Claude Haiku for the cleanup. Paste your keys in **Setup…**. You pay the providers directly.
 
-**The dictionary.** When you fix a name right after a dictation, Lyssna learns the spelling and gets it right the next time. You can add and remove words yourself in **History… > Dictionary**.
+**The dictionary.** When you fix a name right after a dictation, Lyssna learns the spelling and gets it right the next time. You can add and remove words yourself in **Dictionary**, the third section of the window that **History…** or **Meetings…** in the menu opens.
 
 **History.** **History…** in the menu lists what you dictated, searchable, for 30 days.
 
@@ -130,7 +130,7 @@ macOS also uses fn as the Globe key. Set **System Settings > Keyboard > Press Gl
 
 Choose **Start Meeting** in the Lyssna menu, or press Control-Option-M (Ctrl+Alt+M on Windows). Before the first meeting, Lyssna reminds you to tell the others you are recording and gives you a message to paste in the call's chat. The first time, it also downloads two small speaker models (about 36 MB).
 
-While it records, a small indicator beside the pill shows a red dot, the running time and a stop button. Stop with that button, with **Stop Meeting** in the menu or with the hotkey. Lyssna also stops by itself after 10 minutes with nobody talking, or after 3 hours. It then writes the transcript on your computer, which takes a few minutes.
+While it records, the pill itself becomes the meeting capsule: a red dot, a wave that moves with the sound and a stop button. Point at the stop button to see the running time. Stop with that button, with **Stop Meeting** in the menu or with the hotkey. Lyssna also stops by itself after 10 minutes with nobody talking, or after 3 hours. It then writes the transcript on your computer, which takes a few minutes.
 
 **Meetings…** in the menu opens the Meetings window: your meetings by day, and each transcript with the speaker and time above every turn. Your microphone is "Me" and the others are "Speaker 1", "Speaker 2" and so on. Lyssna does not know their names; click a speaker to rename it everywhere in that meeting. **Copy transcript** copies it as text, and **Export…** saves it as Markdown or plain text.
 
