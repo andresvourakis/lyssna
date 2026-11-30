@@ -183,8 +183,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY | Select-Object -First 3
+          # Keep gh's whole answer before printing part of it: piped into Select-Object -First 3,
+          # gh was stopped after three lines and failed, so v0.4.1's existing release was reported
+          # missing and nothing was uploaded.
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw "There is no release $env:RELEASE_TAG. Create it first; this workflow never creates one." }
+          $release | Select-Object -First 3 | ForEach-Object { Write-Host $_ }
           gh release upload $env:RELEASE_TAG $env:ZIP "$env:ZIP.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           Write-Host "Uploaded $env:ZIP and its checksum to $env:RELEASE_TAG"
