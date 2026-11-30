@@ -1,17 +1,23 @@
 """The setup window, the twin of legacy/ui/setup_window.py (which is its specification): shown on
-first launch and from the menu (Setup…). Like the menu it has two sections, Listen and Dictate,
-behind a switch in the header:
+first launch and from the menu (Setup…). Like the menu it has three sections, Listen, Dictate
+and Meetings, behind a switch in the header:
 
-    Listen   1  Permission   live Accessibility status, Open Settings, Relaunch (where needed)
-             2  Voice        the free voice on this computer (download, progress, ready)
-                             or the user's own API key (engine, Get a key, Save)
-             3  Try it       the speak shortcut and a Read a Sample button
-    Dictate  1  Permission   microphone access and, on a Globe key, its system setting; where the
-                             computer's sound can be recorded (meetings, on the Mac), that
-                             permission too, which is not counted as a step left to do
-             2  Engine       the speech models on this computer (download, progress, ready)
-                             or the user's own OpenAI and Anthropic keys (Get a key, Save)
-             3  Try it       the dictation keys (and the double tap, where it is on)
+    Listen    1  Permission   live Accessibility status, Open Settings, Relaunch (where needed)
+              2  Voice        the free voice on this computer (download, progress, ready)
+                              or the user's own API key (engine, Get a key, Save)
+              3  Try it       the speak shortcut and a Read a Sample button
+    Dictate   1  Permission   microphone access and, on a Globe key, its system setting
+              2  Engine       the speech models on this computer (download, progress, ready)
+                              or the user's own OpenAI and Anthropic keys (Get a key, Save)
+              3  Try it       the dictation keys (and the double tap, where it is on)
+    Meetings  1  Permission   the same microphone row as Dictate's and, where the computer's
+                              sound can be recorded (the Mac from 14.2), that permission; else a
+                              line that only the microphone is recorded
+              2  Engine       the models a transcript needs, always on this computer whatever
+                              dictation uses: Parakeet (dictation's local speech model) and
+                              the two speaker models (download, progress, ready)
+              3  Try it       the meeting shortcut and, where calls can be detected, the
+                              Ask to Record Calls setting
 
 Why one window and not alerts: every step shows its state, errors appear inline, and Listen's
 Voice and Try it work before the permission is granted (the sample goes through speak_text,
@@ -65,7 +71,7 @@ from .layout.setup import (
     COMPUTER_SOUND_ALLOWED,
     COMPUTER_SOUND_ASK,
     COMPUTER_SOUND_OFF,
-    COMPUTER_SOUND_OPTIONAL,
+    COMPUTER_SOUND_WHY,
     DICTATE,
     DICTATION_KEY_ENGINES,
     DICTATION_KEYS,
@@ -79,11 +85,15 @@ from .layout.setup import (
     LISTEN,
     MARGIN,
     MARK_H,
+    MEETINGS,
+    MIC_ONLY_MAC,
+    MIC_ONLY_PC,
     PILL_H,
     PILL_PAD,
     POLL,
     RADIO,
     SAMPLE,
+    SEG_GAP,
     SEG_H,
     SEG_PAD,
     SUB_W,
@@ -95,6 +105,7 @@ from .layout.setup import (
     caps_column,
     footer_status,
     opening_tab,
+    segment_room,
     steps_left,
     tab_status,
 )
@@ -206,11 +217,11 @@ class Radio(QRadioButton):
 
 
 class TabButton(QRadioButton):
-    """One segment of the Listen / Dictate switch: the tab's name and a small status, on a
-    accent fill with on_accent text when chosen (content and surface in classic), bare dim text
-    when not. A real radio button
-    underneath (the two sit in one exclusive group, so arrow keys move between them and a
-    screen reader reads a radio group); the whole segment takes the click."""
+    """One segment of the Listen / Dictate / Meetings switch: the tab's name and a small status,
+    on a accent fill with on_accent text when chosen (content and surface in classic), bare dim
+    text when not. A real radio button underneath (the three sit in one exclusive group, so
+    arrow keys move between them and a screen reader reads a radio group); the whole segment
+    takes the click."""
 
     def __init__(self, name: str, parent: QWidget):
         super().__init__(name, parent)
@@ -229,11 +240,10 @@ class TabButton(QRadioButton):
     def _parts(self) -> tuple[str, str]:
         return self.name, f"  {self.status}" if self.status else ""
 
-    def preferred_width(self) -> float:
+    def words_width(self) -> float:
+        """The name and the status, as drawn; the switch's segments leave room around them."""
         name, status = self._parts()
-        w = theme.text_width(name, theme.ui_font(13, "medium"))
-        w += theme.text_width(status, theme.ui_font(11))
-        return max(150.0, round(w) + 40.0)
+        return theme.text_width(name, theme.ui_font(13, "medium")) + theme.text_width(status, theme.ui_font(11))
 
     def hitButton(self, pos) -> bool:
         return self.rect().contains(pos)
@@ -264,7 +274,7 @@ class TabButton(QRadioButton):
 
 
 class SwitchTrack(QWidget):
-    """The switch's soft rounded track behind its two segments."""
+    """The switch's soft rounded track behind its three segments."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -420,34 +430,23 @@ class StepIcon(QWidget):
 
 class StatusRow(QWidget):
     """A small icon and a few words: a green check and "Ready", or the dim pending mark and a
-    check that still needs doing. An `optional` row (the computer's sound) is not a problem when
-    it is not done: a plain ring instead of the pending mark, and a dim `note` ("Optional")
-    after its words."""
+    check that still needs doing."""
 
-    NOTE_GAP = 6.0
+    TEXT_X = 20  # the words' frame, from the row's left edge
 
-    def __init__(self, text: str, parent: QWidget, *, done: bool = True, optional: bool = False):
+    def __init__(self, text: str, parent: QWidget, *, done: bool = True):
         super().__init__(parent)
         self.done = done
-        self.optional = optional
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.label = Label(text, self, size=13, weight="medium")
-        self.note = Label("", self, size=13, color=theme.content_dim)
         self.set(text, done)
 
-    def set(self, text: str, done: bool, note: str = "") -> None:
+    def set(self, text: str, done: bool) -> None:
         self.done = done
         self.label.set_text(text)
         w, h = self.label.fit()
-        self.label.move(20, round((18 - h) / 2))
-        self.note.set_text(note)
-        self.note.setVisible(bool(note))
-        if note:
-            nw, nh = self.note.fit()
-            # Its words NOTE_GAP after the label's, both frames keeping their text inset.
-            place(self.note, 20 + self.label.exact_width() - 2 * TEXT_INSET + self.NOTE_GAP, round((18 - nh) / 2))
-            w = round(self.note.x() + nw - 20)
-        self.resize(20 + w, 18)
+        self.label.move(self.TEXT_X, round((18 - h) / 2))
+        self.resize(self.TEXT_X + w, 18)
         self.update()
 
     def set_text(self, text: str) -> None:
@@ -457,13 +456,6 @@ class StatusRow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(1.5, 2.5, 13, 13)  # the Mac's 13 pt symbol, centred in its 16 x 16 image view at (0, 1)
-        if self.optional and not self.done:
-            w = rect.width() * 0.09  # a plain ring, as thin as the pending mark's
-            p.setPen(QPen(theme.content_dim(), w))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(rect.adjusted(w / 2, w / 2, -w / 2, -w / 2))
-            p.end()
-            return
         symbol, tint = ("checkmark.circle.fill", good()) if self.done else ("exclamationmark.circle", theme.content_dim())
         if icons.draw_symbol(p, symbol, rect.center(), 13, tint, "medium"):
             p.end()
@@ -813,8 +805,9 @@ class SetupWindow(LyssnaWindow):
         self._saving = False
         self._key_message = ("", "secondary")  # inline note under the key field: (text, tone)
         self._shape: dict | None = None  # what was visible at the last layout
-        self._left = (0, 0)  # steps left on Listen and on Dictate, as of the last refresh
+        self._left = (0, 0, 0)  # steps left on Listen, Dictate and Meetings, as of the last refresh
         self._dictate_done = (False, False)
+        self._meetings_done = (False, False)
         self._globe = "unknown"  # the last answer
         self._globe_read_at = 0.0
         self._globe_busy = False
@@ -867,7 +860,7 @@ class SetupWindow(LyssnaWindow):
     def _select_tab(self, tab: str) -> None:
         """Show `tab`'s steps, from the top."""
         self.tab = tab
-        (self.tab_listen if tab == LISTEN else self.tab_dictate).setChecked(True)
+        self.tabs[tab].setChecked(True)
         self._refresh(force=True)
         self.scroll_area.verticalScrollBar().setValue(0)
 
@@ -886,19 +879,21 @@ class SetupWindow(LyssnaWindow):
         keys = self.key_table or host.hotkey_table
         self.key_table = keys
 
-        # Header: the mark, the welcome, and the Listen / Dictate switch
+        # Header: the mark, the welcome, and the Listen / Dictate / Meetings switch
         self.header = QWidget(self)
         self.mark = MarkView(MARK_H, self.header)
         self.title = Label("Welcome to Lyssna", self.header, font=theme.serif_font(TITLE_SIZE))
-        subtitle = "Lyssna reads text aloud and types what you say. Set up each one below."
+        subtitle = "Lyssna reads text aloud, types what you say and writes down your meetings. Set up each one below."
         self.subtitle = Label(subtitle, self.header, size=13, color=theme.content_dim, wrap=True)
         self.subtitle.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.switch = SwitchTrack(self.header)
         self.tab_listen = TabButton("Listen", self.switch)
         self.tab_dictate = TabButton("Dictate", self.switch)
+        self.tab_meetings = TabButton("Meetings", self.switch)
+        self.tabs = {LISTEN: self.tab_listen, DICTATE: self.tab_dictate, MEETINGS: self.tab_meetings}
         self.tab_group = QButtonGroup(self)
         self.tab_group.setExclusive(True)
-        for tab, button in ((LISTEN, self.tab_listen), (DICTATE, self.tab_dictate)):
+        for tab, button in self.tabs.items():
             self.tab_group.addButton(button)
             button.toggled.connect(lambda checked, t=tab: self._on_tab(t, checked))
         self.tab_listen.setChecked(True)
@@ -992,6 +987,7 @@ class SetupWindow(LyssnaWindow):
                               color=theme.content_dim, wrap=True)
 
         self._build_dictation(c)
+        self._build_meetings(c)
 
         for card in self.cards:
             card.lower()
@@ -1011,12 +1007,6 @@ class SetupWindow(LyssnaWindow):
         self.mic_settings = _pill("Open Settings", c, self.on_open_microphone_settings, min_w=False)
         self.globe_row = StatusRow("", c, done=False)
         self.globe_settings = _pill("Open Keyboard Settings", c, self.on_open_keyboard_settings, min_w=False)
-        # The computer's sound, for meetings: only where it can be recorded (host.sysaudio says
-        # "unavailable" elsewhere), and not one of the steps the footer counts.
-        self.sound_row = StatusRow("", c, done=False, optional=True)
-        self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
-        self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
-        self._sound_asked = False  # Allow was clicked: the answer can't always be read back, so offer Settings next
         self.dsep1 = Hairline(c)
 
         # Dictate 2: Engine
@@ -1073,6 +1063,47 @@ class SetupWindow(LyssnaWindow):
         self.tap_after = Label("twice.", c, size=13, color=theme.content_dim)
         self._set_dictation_caps()
 
+    def _build_meetings(self, c: QWidget) -> None:
+        """Meetings' three steps. Its microphone row is Dictate's own (mic_row and its pills):
+        one permission, one state, laid out on whichever tab shows."""
+        # Meetings 1: Permission
+        self.micon1 = StepIcon(1, c)
+        self.mhead1 = Label("Permission", c, size=14, weight="semibold")
+        # The computer's sound: only where it can be recorded (host.sysaudio says "unavailable"
+        # elsewhere); there a line says only the microphone is recorded.
+        self.sound_row = StatusRow("", c, done=False)
+        self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
+        self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
+        self._sound_asked = False  # Allow was clicked: the answer can't always be read back, so offer Settings next
+        self.sound_why = Label(COMPUTER_SOUND_WHY, c, size=12, color=theme.content_dim, wrap=True)
+        self.mic_only = Label(MIC_ONLY_MAC if self.device == "Mac" else MIC_ONLY_PC, c, size=12,
+                              color=theme.content_dim, wrap=True)
+        self.msep1 = Hairline(c)
+
+        # Meetings 2: Engine, the models a transcript needs (no choice: always on this computer)
+        self.micon2 = StepIcon(2, c)
+        self.mhead2 = Label("Engine", c, size=14, weight="semibold")
+        self.models_row = StatusRow("", c, done=False)
+        self.models_download = _pill("Download", c, self.on_download_meeting_models)
+        self.models_progress = ProgressBar(c)
+        self.models_progress.resize(200, round(BAR_H))
+        self.models_progress_text = Label("", c, font=theme.digits_font(12), color=theme.content_dim)
+        self.models_progress_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.models_note = Label("", c, size=12, color=theme.content_dim, wrap=True)
+        self.models_error = Label("", c, size=12, color=bad, wrap=True)
+        self.msep2 = Hairline(c)
+
+        # Meetings 3: Try it
+        self.micon3 = StepIcon(3, c)
+        self.mhead3 = Label("Try it", c, size=14, weight="semibold")
+        self.meeting_body = Label("Lyssna records the meeting and writes down who said what.", c, size=13,
+                                  color=theme.content_dim, wrap=True)
+        self.meeting_text = Label("Press", c, size=13, color=theme.content_dim)
+        self.meeting_keys = KeyCaps([], c)
+        self.meeting_after = Label("to start or stop.", c, size=13, color=theme.content_dim)
+        self.calls_note = Label("", c, size=12, color=theme.content_dim, wrap=True)
+        self._set_meeting_caps()
+
     def restyle(self) -> None:
         if not self.built:
             return
@@ -1122,6 +1153,13 @@ class SetupWindow(LyssnaWindow):
         free = [*hold, *key_caps(hands_free, self.key_table)]
         if free != self.free_keys.labels:
             self.free_keys.set_labels(free)
+
+    def _set_meeting_caps(self) -> None:
+        """The meeting shortcut's caps, from the config (the menu's Start Meeting reads the same)."""
+        spec = str(self.ctl.cfg.get("hotkeys", {}).get("meeting", config.DEFAULTS["hotkeys"]["meeting"]))
+        caps = key_caps(spec, self.key_table) if spec else []
+        if caps != self.meeting_keys.labels:
+            self.meeting_keys.set_labels(caps)
 
     def _dictation_online_allowed(self) -> bool:
         return all(self._allowed(row.name) for row in self.key_rows)
@@ -1215,10 +1253,12 @@ class SetupWindow(LyssnaWindow):
             view.setEnabled(not self._saving)
 
         dictation = self._refresh_dictation()
+        meetings = self._refresh_meetings()
 
-        self._left = (steps_left((permission_done, voice_done)), steps_left(self._dictate_done))
-        self.tab_listen.set_status(tab_status(self._left[0]))
-        self.tab_dictate.set_status(tab_status(self._left[1]))
+        self._left = (steps_left((permission_done, voice_done)), steps_left(self._dictate_done),
+                      steps_left(self._meetings_done))
+        for button, left in zip(self.tabs.values(), self._left, strict=True):
+            button.set_status(tab_status(left))
         self.footer_status.set_text(footer_status(*self._left))
 
         local_chosen = self.radio_local.isChecked()
@@ -1240,6 +1280,7 @@ class SetupWindow(LyssnaWindow):
             "try_note": not trusted,
             "texts": (body, error, text, self._saving, self.key_tag.text, self.download.text()),
             "dictation": dictation,
+            "meetings": meetings,
         }
         if force or shape != self._shape:
             self._shape = shape
@@ -1250,13 +1291,7 @@ class SetupWindow(LyssnaWindow):
         what decides its layout, so a change re-lays the window out, and leaves which of its
         steps are done in self._dictate_done."""
         ctl = self.ctl
-        mic = ctl.microphone_status()
-        if mic == "granted":
-            self.mic_row.set("Microphone allowed", True)
-        elif mic == "undetermined":
-            self.mic_row.set("Allow the microphone so Lyssna can hear you", False)
-        else:
-            self.mic_row.set("Microphone access is off. Turn it on in Settings.", False)
+        mic = self._refresh_microphone()
 
         self._set_dictation_caps()
         on_globe = self.has_globe and self._dictation_hotkey() == GLOBE_KEY
@@ -1267,13 +1302,6 @@ class SetupWindow(LyssnaWindow):
                 self.globe_row.set("Globe key set to Do Nothing", True)
             else:
                 self.globe_row.set("Set “Press Globe key to” to Do Nothing", False)
-        sound = ctl.computer_sound_status()
-        if sound == "granted":
-            self.sound_row.set(COMPUTER_SOUND_ALLOWED, True)
-        elif sound == "denied":
-            self.sound_row.set(COMPUTER_SOUND_OFF, False)
-        elif sound != "unavailable":  # "undetermined": best effort, so worded as not allowed yet
-            self.sound_row.set(COMPUTER_SOUND_ASK, False, COMPUTER_SOUND_OPTIONAL)
 
         local_only = ctl.local_only()
         if (local_only or not self._dictation_online_allowed()) and self.dict_online.isChecked():
@@ -1321,8 +1349,78 @@ class SetupWindow(LyssnaWindow):
         self.dicon3.set_done(False)
         return (mic, on_globe, globe_ok, local_only or not self._dictation_online_allowed(), local_chosen,
                 progress is not None, ready, error, can_run, tuple(texts), self.dict_local_note.value(),
-                self.mic_row.label.value(), tuple(self.free_keys.labels), self.dict_download.text(), self._double_tap(),
-                sound, self._sound_asked)
+                self.mic_row.label.value(), tuple(self.free_keys.labels), self.dict_download.text(), self._double_tap())
+
+    def _refresh_microphone(self) -> str:
+        """The microphone row Dictate and Meetings share; returns the permission's state."""
+        mic = self.ctl.microphone_status()
+        if mic == "granted":
+            self.mic_row.set("Microphone allowed", True)
+        elif mic == "undetermined":
+            self.mic_row.set("Allow the microphone so Lyssna can hear you", False)
+        else:
+            self.mic_row.set("Microphone access is off. Turn it on in Settings.", False)
+        return mic
+
+    def _meeting_models(self) -> list | None:
+        """The models a meeting's transcript needs, or None where meetings cannot run."""
+        return self.ctl.meeting_models()
+
+    def _refresh_meetings(self) -> tuple:
+        """Meetings' live state (microphone, computer sound, models, shortcut, call detection)
+        onto its views. Returns what decides its layout, and leaves which of its steps are done
+        in self._meetings_done."""
+        ctl = self.ctl
+        mic = self._refresh_microphone()
+        sound = ctl.computer_sound_status()
+        if sound == "granted":
+            self.sound_row.set(COMPUTER_SOUND_ALLOWED, True)
+        elif sound == "denied":
+            self.sound_row.set(COMPUTER_SOUND_OFF, False)
+        elif sound != "unavailable":  # "undetermined": best effort, so worded as not allowed yet
+            self.sound_row.set(COMPUTER_SOUND_ASK, False)
+
+        needed = self._meeting_models()
+        progress = error = None
+        if needed is None:
+            self.models_row.set("Meetings can't run in this install", False)
+            ready = False
+        else:
+            missing = [m for m in needed if not m.present()]
+            ready = not missing
+            active = [m.download() for m in missing if m.download().active()]
+            if active:
+                total = sum(d.total_bytes for d in active)
+                progress = min(1.0, sum(d.done_bytes for d in active) / total) if total else 0.0
+                self.models_progress.set_fraction(progress)
+                self.models_progress_text.set_text(f"{int(progress * 100)}%")
+            else:
+                error = next((m.download().error for m in missing if m.download().error), "") or None
+            if ready:
+                self.models_row.set("Speech models ready", True)
+                self.models_note.set_text(f"Your meetings stay on this {self.device}.")
+            else:
+                self.models_row.set("Downloading the speech models" if active else "Speech models not downloaded yet", False)
+                self.models_note.set_text(f"Your meetings stay on this {self.device}. One download of "
+                                          f"{_size_text(sum(m.total_bytes for m in missing))}.")
+        self.models_error.set_text(error or "")
+        self.models_download.retitle("Try Again" if error else "Download")  # keeps Download's width
+
+        self._set_meeting_caps()
+        calls = bool(ctl.calls_available())
+        if calls and ctl.detect_calls_enabled:
+            self.calls_note.set_text("When a call starts, Lyssna asks if you want to record it. "
+                                     "You can turn this off with Ask to Record Calls in Settings.")
+        elif calls:
+            self.calls_note.set_text("Lyssna can ask when a call starts. Turn on Ask to Record Calls in Settings.")
+
+        self._meetings_done = (mic == "granted" and sound in ("granted", "unavailable"), ready)
+        self.micon1.set_done(self._meetings_done[0])
+        self.micon2.set_done(self._meetings_done[1])
+        self.micon3.set_done(False)
+        return (mic, sound, self._sound_asked, needed is not None, ready, progress is not None, error,
+                self.models_row.label.value(), self.models_note.value(), self.mic_row.label.value(),
+                tuple(self.meeting_keys.labels), calls, self.calls_note.value())
 
     def _in_use(self, name: str) -> bool:
         if name in transcribers.REGISTRY:
@@ -1386,7 +1484,8 @@ class SetupWindow(LyssnaWindow):
         card.set_chosen(chosen)
         self._visible.add(card)
 
-    def _progress_row(self, bar: ProgressBar, label: Label, gap: float, y: float) -> float:
+    def _progress_row(self, bar: ProgressBar, label: Label, gap: float, y: float, x: float = SUB_X,
+                      width: float = SUB_W) -> float:
         """A progress bar and its percentage, the label as wide as "100%" gets; returns the line height."""
         text = label.value()
         label.set_text("100%")  # measure the widest it gets
@@ -1394,8 +1493,23 @@ class SetupWindow(LyssnaWindow):
         label.set_text(text)
         label.resize(tw, th)
         bar.set_paint_offset(0.0, 0.0)
-        bar.resize(round(SUB_W - tw - gap), round(BAR_H))
-        return self.centre_row([(bar, SUB_X), (label, SUB_X + SUB_W - tw)], y)
+        bar.resize(round(width - tw - gap), round(BAR_H))
+        return self.centre_row([(bar, x), (label, x + width - tw)], y)
+
+    def _check(self, status_row: StatusRow, pill: PillButton | None, y: float) -> float:
+        """A status line, with its pill when something is left to do: at the right end of the
+        line when both fit, else under the words. Returns where it ends."""
+        if pill is None:
+            return y + self.centre_row([(status_row, TEXT_X)], y)
+        pw = pill.width()
+        if status_row.width() + 12 + pw <= TEXT_W:
+            return y + self.centre_row([(status_row, TEXT_X), (pill, TEXT_X + TEXT_W - pw)], y)
+        y += self.centre_row([(status_row, TEXT_X)], y)
+        return y + 8 + self.centre_row([(pill, TEXT_X + StatusRow.TEXT_X)], y + 8)
+
+    def _row_note(self, label: Label, y: float, gap: float = 4.0) -> float:
+        """A dim line under a status row, its words under the row's words; returns where it ends."""
+        return y + gap + self.put(label, TEXT_X + StatusRow.TEXT_X, y + gap, TEXT_W - StatusRow.TEXT_X)
 
     def _layout(self, show: dict) -> None:
         """Lay out the current tab's steps, then fit the window to header, steps and footer
@@ -1404,8 +1518,10 @@ class SetupWindow(LyssnaWindow):
         y = STEPS_TOP
         if self.tab == LISTEN:
             y = self._layout_listen(show, y)
-        else:
+        elif self.tab == DICTATE:
             y = self._layout_dictation(show["dictation"], y)
+        else:
+            y = self._layout_meetings(show["meetings"], y)
         y += 20
         for view in self.content.children():
             if isinstance(view, QWidget):
@@ -1429,10 +1545,14 @@ class SetupWindow(LyssnaWindow):
         _, sh = self.subtitle.fit(W - 2 * MARGIN)
         self.subtitle.move(round(MARGIN), round(y))
         y += sh + 16
-        seg_w = max(self.tab_listen.preferred_width(), self.tab_dictate.preferred_width())  # equal halves
-        self.tab_listen.setGeometry(round(SEG_PAD), round(SEG_PAD), round(seg_w), round(SEG_H))
-        self.tab_dictate.setGeometry(round(SEG_PAD + seg_w + 2), round(SEG_PAD), round(seg_w), round(SEG_H))
-        track_w = 2 * seg_w + 2 + 2 * SEG_PAD
+        buttons = list(self.tabs.values())
+        n = len(buttons)
+        # Equal thirds across the steps' width, whatever the statuses say, so the switch keeps its
+        # size and lines up with the hairlines (every segment's words fit: see the tests).
+        seg_w = math.floor(segment_room(n))
+        for i, button in enumerate(buttons):
+            button.setGeometry(round(SEG_PAD + i * (seg_w + SEG_GAP)), round(SEG_PAD), seg_w, round(SEG_H))
+        track_w = n * seg_w + (n - 1) * SEG_GAP + 2 * SEG_PAD
         self.switch.setGeometry(round((W - track_w) / 2), round(y), round(track_w), round(SEG_H + 2 * SEG_PAD))
         y += SEG_H + 2 * SEG_PAD + 18
         self.header_line.setGeometry(0, round(y), round(W), 1)
@@ -1529,26 +1649,9 @@ class SetupWindow(LyssnaWindow):
 
         # 1 Permission
         y += self._step(self.dicon1, self.dhead1, y) + 8
-
-        def check(status_row: StatusRow, pill: PillButton | None, y: float) -> float:
-            """A status line, with its pill when something is left to do: at the right end of
-            the line when both fit, else under the words."""
-            if pill is None:
-                return y + centre_row([(status_row, TEXT_X)], y)
-            pw = pill.width()
-            if status_row.width() + 12 + pw <= TEXT_W:
-                return y + centre_row([(status_row, TEXT_X), (pill, TEXT_X + TEXT_W - pw)], y)
-            y += centre_row([(status_row, TEXT_X)], y)
-            return y + 8 + centre_row([(pill, TEXT_X + 20)], y + 8)
-
-        y = check(self.mic_row, {"undetermined": self.mic_allow, "denied": self.mic_settings}.get(mic), y)
+        y = self._check(self.mic_row, self._mic_pill(mic), y)
         if on_globe:
-            y = check(self.globe_row, None if globe_ok else self.globe_settings, y + 10)
-        sound, sound_asked = state[15:17]
-        if sound != "unavailable":
-            pill = {"undetermined": self.sound_settings if sound_asked else self.sound_allow,
-                    "denied": self.sound_settings}.get(sound)
-            y = check(self.sound_row, pill, y + 10)
+            y = self._check(self.globe_row, None if globe_ok else self.globe_settings, y + 10)
         y = self._sep(self.dsep1, y)
 
         # 2 Engine: two option cards
@@ -1614,6 +1717,57 @@ class SetupWindow(LyssnaWindow):
                 row_x.append((after, caps_x + caps.exact_width() + CAPS_GAP))
             gap = KEY_ROW_GAP if i else 0.0
             y += gap + self.centre_row(row_x, y + gap)
+        return y
+
+    def _mic_pill(self, mic: str) -> PillButton | None:
+        return {"undetermined": self.mic_allow, "denied": self.mic_settings}.get(mic)
+
+    def _layout_meetings(self, state: tuple, y: float) -> float:
+        """Meetings' three steps, from y down; returns where they end. The same rows, gaps and
+        hairlines as Dictate's."""
+        put, centre_row = self.put, self.centre_row
+        mic, sound, sound_asked, can_run, ready, downloading, error = state[:7]
+
+        # 1 Permission: the microphone (Dictate's row), then the computer's sound and why
+        y += self._step(self.micon1, self.mhead1, y) + 8
+        y = self._check(self.mic_row, self._mic_pill(mic), y)
+        if sound == "unavailable":
+            y = self._row_note(self.mic_only, y)
+        else:
+            pill = {"undetermined": self.sound_settings if sound_asked else self.sound_allow,
+                    "denied": self.sound_settings}.get(sound)
+            y = self._check(self.sound_row, pill, y + 10)
+            y = self._row_note(self.sound_why, y)
+        y = self._sep(self.msep1, y)
+
+        # 2 Engine: the models, ready or to download
+        y += self._step(self.micon2, self.mhead2, y) + 8
+        if not can_run:
+            y = self._check(self.models_row, None, y)
+        elif downloading:
+            y = self._check(self.models_row, None, y)
+            x = TEXT_X + StatusRow.TEXT_X
+            y += 8 + self._progress_row(self.models_progress, self.models_progress_text, 8, y + 8, x, TEXT_X + TEXT_W - x)
+        else:
+            y = self._check(self.models_row, None if ready else self.models_download, y)
+        if can_run:
+            y = self._row_note(self.models_note, y)
+        if error:
+            y = self._row_note(self.models_error, y, 6.0)
+        y = self._sep(self.msep2, y)
+
+        # 3 Try it: the body sentence, the shortcut, and the call offer where calls can be detected
+        y += self._step(self.micon3, self.mhead3, y) + 8
+        y += put(self.meeting_body, TEXT_X, y, TEXT_W)
+        if self.meeting_keys.labels:
+            self.meeting_text.fit()
+            self.meeting_after.fit()
+            caps_x = TEXT_X + caps_column([self.meeting_text.exact_width()])
+            after_x = caps_x + self.meeting_keys.exact_width() + CAPS_GAP
+            y += KEYS_GAP + centre_row([(self.meeting_text, TEXT_X), (self.meeting_keys, caps_x),
+                                        (self.meeting_after, after_x)], y + KEYS_GAP)
+        if self.calls_note.value() and state[11]:
+            y += 10 + put(self.calls_note, TEXT_X, y + 10, TEXT_W)
         return y
 
     # -- actions -----------------------------------------------------------------------------
@@ -1719,6 +1873,13 @@ class SetupWindow(LyssnaWindow):
         if host.SYSAUDIO_SETTINGS_URL:
             host.open_target(host.SYSAUDIO_SETTINGS_URL)
 
+    def on_download_meeting_models(self) -> None:
+        """Start the downloads a meeting's transcript needs; the progress bar follows them."""
+        for model in self._meeting_models() or []:
+            if not model.present():
+                model.download().start()
+        self._refresh(force=True)
+
     def on_open_keyboard_settings(self) -> None:
         if host.KEYBOARD_SETTINGS_URL:
             host.open_target(host.KEYBOARD_SETTINGS_URL)
@@ -1816,15 +1977,24 @@ def _globe_action() -> str:
 
 
 class _FakeModel:
-    """A dictation model as the window reads it: its size, whether it is here, its download's error."""
+    """A dictation model as the window reads it: its size, whether it is here, its download's
+    error and, while `progress` is set, how far its download is."""
 
-    def __init__(self, total_bytes: int, present: bool, error: str = ""):
+    def __init__(self, total_bytes: int, present: bool, error: str = "", progress: float | None = None):
         self.total_bytes = total_bytes
         self._present = present
         self.error = error
+        self.progress = progress
+        self.done_bytes = round(total_bytes * (progress or 0.0))
 
     def present(self) -> bool:
         return self._present
+
+    def active(self) -> bool:
+        return self.progress is not None
+
+    def start(self) -> None:
+        self.progress = 0.0
 
     def download(self):
         return self
@@ -1836,11 +2006,14 @@ class _FakeController:
     def __init__(self, *, provider: str = "kokoro", ready: bool = False, progress: float | None = None,
                  keys: tuple[str, ...] = (), local_only: bool = False, mic: str = "granted", models: bool = False,
                  dict_progress: float | None = None, dict_keys: tuple[str, ...] = (), online: bool = False,
-                 hotkey: str = "fn", double_tap: bool | None = None, sound: str = "unavailable"):
+                 hotkey: str = "fn", double_tap: bool | None = None, sound: str = "unavailable",
+                 meeting_models: bool | None = None, meeting_progress: float | None = None, calls: bool = False,
+                 detect_calls: bool = True):
         dictation = {"transcriber": "openai" if online else "parakeet", "cleaner": "haiku" if online else "s1-mini",
                      "cleanup": True, "hotkey": hotkey, "hands_free": "space",
                      **({} if double_tap is None else {"double_tap": double_tap})}
-        self.cfg = {"provider": provider, "hotkeys": {"speak": "ctrl+alt+s"}, "local_only": local_only, "dictation": dictation}
+        self.cfg = {"provider": provider, "hotkeys": {"speak": "ctrl+alt+s", "meeting": "ctrl+alt+m"}, "local_only": local_only,
+                    "dictation": dictation}
         self.ready = ready
         self.progress = progress
         self.keys = set(keys)
@@ -1850,6 +2023,10 @@ class _FakeController:
         self.models = models
         self.dict_progress = dict_progress
         self.dict_keys = set(dict_keys)
+        self.meeting_ready = models if meeting_models is None else meeting_models  # the speaker models too
+        self.meeting_progress = meeting_progress
+        self.calls = calls
+        self.detect_calls_enabled = detect_calls
 
     def local_only(self) -> bool:
         return self._local_only
@@ -1890,6 +2067,16 @@ class _FakeController:
 
     def dictation_download_progress(self) -> float | None:
         return self.dict_progress
+
+    def meeting_models(self) -> list:
+        from ..dictation import models
+
+        ready, progress = getattr(self, "meeting_ready", self.models), getattr(self, "meeting_progress", None)
+        return [_FakeModel(m.total_bytes, ready, progress=progress)
+                for m in (models.PARAKEET_V2, models.SPEAKER_SEGMENTATION, models.SPEAKER_EMBEDDING)]
+
+    def calls_available(self) -> bool:
+        return self.calls
 
     def use_local_dictation(self) -> None:
         self.cfg["dictation"].update(transcriber="parakeet", cleaner="s1-mini")
@@ -2005,11 +2192,14 @@ PREVIEWS = {
     "setup.dictate.online": lambda: _preview(_FakeController(ready=True, models=True, online=True, dict_keys=("openai",)),
                                              system="mac", dictation="haiku", dict_saving=1),
     "setup.dictate.local-only": lambda: _preview(_FakeController(ready=True, local_only=True), system="mac", tab=DICTATE),
-    # Dictate on a Mac that can record its sound for meetings
-    "setup.dictate.sound-undetermined": lambda: _preview(_FakeController(**_DONE, sound="undetermined"), system="mac",
-                                                         tab=DICTATE),
-    "setup.dictate.sound-denied": lambda: _preview(_FakeController(**_DONE, sound="denied"), system="mac", tab=DICTATE),
-    "setup.dictate.sound-granted": lambda: _preview(_FakeController(**_DONE, sound="granted"), system="mac", tab=DICTATE),
+    # Meetings on a Mac that can record its sound and tell when a call starts
+    "setup.meetings.ready": lambda: _preview(_FakeController(**_DONE, sound="granted", calls=True), system="mac",
+                                             tab=MEETINGS),
+    "setup.meetings.sound-undetermined": lambda: _preview(_FakeController(ready=True, sound="undetermined", calls=True),
+                                                          system="mac", tab=MEETINGS),
+    "setup.meetings.sound-denied": lambda: _preview(_FakeController(ready=True, sound="denied", meeting_progress=0.42,
+                                                                    calls=True, detect_calls=False),
+                                                    system="mac", tab=MEETINGS),
     # Dictate on a PC: no Globe key row, the PC's key names
     "setup.pc.dictate": lambda: _preview(_FakeController(ready=True, mic="undetermined", hotkey="right_control"),
                                          tab=DICTATE),
@@ -2018,4 +2208,6 @@ PREVIEWS = {
     "setup.pc.dictate-online": lambda: _preview(_FakeController(ready=True, models=True, online=True,
                                                                 dict_keys=("openai", "haiku")), dictation="openai",
                                                 dict_message=(0, "Saved. Dictation now uses OpenAI for transcription.", "good")),
+    # Meetings on a PC: only the microphone is recorded, no call detection
+    "setup.pc.meetings": lambda: _preview(_FakeController(ready=True, mic="undetermined"), tab=MEETINGS),
 }

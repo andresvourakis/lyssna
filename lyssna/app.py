@@ -729,6 +729,7 @@ class Demo:
             computer_sound_status = _FakeController.computer_sound_status
             request_computer_sound = _FakeController.request_computer_sound
             local_dictation_models = _FakeController.local_dictation_models
+            meeting_models = _FakeController.meeting_models
             use_local_dictation = _FakeController.use_local_dictation
             add_dictation_key = _FakeController.add_dictation_key
 

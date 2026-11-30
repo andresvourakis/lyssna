@@ -1,16 +1,21 @@
 """The setup window's wording and layout without any drawing (from legacy/ui/setup_window.py): the
-sample sentence, the measurements, the two tabs and the words the switch and the footer show
-for the steps left. Shared so the Mac and Windows setup windows read and line up the same."""
+sample sentence, the measurements, the tabs and the words the switch and the footer show for
+the steps left. Shared so the Mac and Windows setup windows read and line up the same. The
+legacy AppKit window has only Listen and Dictate; the Qt window adds Meetings."""
 
 from __future__ import annotations
 
 SAMPLE = "Hi, this is Lyssna. Select any text, press the shortcut, and I will read it to you."
 
-# Dictate's Permission step, the computer's sound (for meetings, where it can be recorded).
+# Meetings' Permission step, the computer's sound (where it can be recorded), and the line under it.
 COMPUTER_SOUND_ALLOWED = "Computer sound allowed"
-COMPUTER_SOUND_ASK = "Computer sound, for meetings"
-COMPUTER_SOUND_OPTIONAL = "Optional"  # dim, after COMPUTER_SOUND_ASK
+COMPUTER_SOUND_ASK = "Allow the computer's sound"
 COMPUTER_SOUND_OFF = "Computer sound is off. Turn it on in Settings."
+COMPUTER_SOUND_WHY = "So Lyssna can hear the other people in the call."
+# Where the computer's sound cannot be recorded: on Windows (for now), and on a Mac before 14.2.
+MIC_ONLY_PC = "On Windows only the microphone is recorded for now, so the transcript holds only what you say."
+MIC_ONLY_MAC = ("On this Mac only the microphone is recorded, so the transcript holds only what you say. "
+                "Recording the computer's sound needs macOS 14.2 or later.")
 
 W = 540.0          # window content width
 MARGIN = 28.0
@@ -24,7 +29,8 @@ CARD_R = TEXT_X + TEXT_W - CARD_PAD  # an option card's right edge, inside
 SUB_X = CARD_X + INDENT             # everything under a card's radio title
 SUB_W = CARD_R - SUB_X
 MARK_H = 30.0      # the logo mark above the headline
-SEG_H = 30.0       # one segment of the Listen / Dictate switch
+SEG_H = 30.0       # one segment of the Listen / Dictate / Meetings switch
+SEG_GAP = 2.0      # between two segments
 SEG_PAD = 3.0      # the switch's track around its segments
 FOOTER_H = 58.0    # the fixed footer: status and Done
 PILL_H = 26.0      # every button is a pill this tall
@@ -42,15 +48,15 @@ CAPS_GAP = 6.0     # a key row's label to its caps, and its caps to the words af
 DICTATION_KEYS = (("openai", "transcription"), ("haiku", "cleanup"))
 DICTATION_KEY_ENGINES = tuple(name for name, _ in DICTATION_KEYS)
 
-# The two tabs, in the order the switch shows them.
-LISTEN, DICTATE = "listen", "dictate"
+# The tabs, in the order the switch shows them.
+LISTEN, DICTATE, MEETINGS = "listen", "dictate", "meetings"
 
 
 # -- the switch's wording, kept free of AppKit so it is tested on its own -----------------
 
 
 def steps_left(done) -> int:
-    """How many of a tab's steps (Permission and Voice or Engine) are not done yet."""
+    """How many of a tab's steps (Permission, and Voice or Engine) are not done yet."""
     return sum(1 for d in done if not d)
 
 
@@ -61,14 +67,19 @@ def tab_status(left: int) -> str:
     return f"{left} step left" if left == 1 else f"{left} steps left"
 
 
-def footer_status(listen_left: int, dictate_left: int) -> str:
-    """The footer's line, e.g. "Listen ready · Dictate: 1 step left"."""
+def footer_status(listen_left: int, dictate_left: int, meetings_left: int | None = None) -> str:
+    """The footer's line, e.g. "Listen ready · Dictate: 1 step left · Meetings: 2 steps left".
+    Without `meetings_left` (the legacy window) Meetings is left out."""
     def part(name: str, left: int) -> str:
         return f"{name} ready" if not left else f"{name}: {tab_status(left)}"
-    return " · ".join((part("Listen", listen_left), part("Dictate", dictate_left)))
+    parts = [part("Listen", listen_left), part("Dictate", dictate_left)]
+    if meetings_left is not None:
+        parts.append(part("Meetings", meetings_left))
+    return " · ".join(parts)
 
 
-def opening_tab(engine: str | None, dictation: str | None, listen_left: int, dictate_left: int) -> str:
+def opening_tab(engine: str | None, dictation: str | None, listen_left: int, dictate_left: int,
+                meetings_left: int = 0) -> str:
     """The tab the window opens on: the one the menu asked for (a dictation key opens Dictate,
     a voice key Listen), else the first with steps left, else Listen."""
     if dictation is not None:
@@ -77,7 +88,15 @@ def opening_tab(engine: str | None, dictation: str | None, listen_left: int, dic
         return LISTEN
     if not listen_left and dictate_left:
         return DICTATE
+    if not listen_left and not dictate_left and meetings_left:
+        return MEETINGS
     return LISTEN
+
+
+def segment_room(n: int) -> float:
+    """The widest one of the switch's `n` equal segments may be: the track inside the window's
+    margins. A segment's words never need more (checked for both font sets in the tests)."""
+    return (W - 2 * MARGIN - 2 * SEG_PAD - (n - 1) * SEG_GAP) / n
 
 
 def caps_column(label_widths) -> float:

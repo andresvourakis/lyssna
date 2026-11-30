@@ -45,6 +45,7 @@ def ctl(monkeypatch):
 
     c = Controller()
     c.mic = "granted"
+    c.sound = None  # the computer's sound: the system's answer for the window's system (see make) unless set
     monkeypatch.setattr(c, "microphone_status", lambda: c.mic)
     return c
 
@@ -83,6 +84,10 @@ def make(qapp, ctl, machine, monkeypatch):
         monkeypatch.setattr(host, "DEVICE", "Mac" if mac else "PC")
         if mac:  # the Mac's dictation key (fn, no double tap), whatever this computer's default is
             ctl.cfg = config.update(**{"dictation.hotkey": "fn", "dictation.double_tap": False})
+        # The computer's sound as each system answers before it is asked: a Mac from 14.2 has not
+        # asked yet, a PC cannot record it. Whatever this computer is.
+        monkeypatch.setattr(ctl, "computer_sound_status",
+                            lambda: ctl.sound if ctl.sound is not None else "undetermined" if mac else "unavailable")
         w = SetupWindow(ctl)
         w.taps_ok = lambda: taps_ok
         w.accessibility_trusted = machine.accessibility_trusted
@@ -131,30 +136,82 @@ def test_steps_left_and_their_wording():
 
     assert steps_left((True, True)) == 0 and steps_left((False, True)) == 1 and steps_left((False, False)) == 2
     assert [tab_status(n) for n in (0, 1, 2)] == ["ready", "1 step left", "2 steps left"]
-    assert footer_status(0, 1) == "Listen ready · Dictate: 1 step left"
+    assert footer_status(0, 1) == "Listen ready · Dictate: 1 step left"  # the legacy window: two tabs
     assert footer_status(2, 0) == "Listen: 2 steps left · Dictate ready"
+    assert footer_status(0, 1, 2) == "Listen ready · Dictate: 1 step left · Meetings: 2 steps left"
+    assert footer_status(0, 0, 0) == "Listen ready · Dictate ready · Meetings ready"
 
 
 def test_which_tab_opens():
-    from lyssna.ui.layout.setup import DICTATE, LISTEN, opening_tab
+    from lyssna.ui.layout.setup import DICTATE, LISTEN, MEETINGS, opening_tab
 
     assert opening_tab(None, "haiku", 0, 0) == DICTATE  # a dictation key from the menu
     assert opening_tab("cartesia", None, 0, 2) == LISTEN  # a voice key from the menu
     assert opening_tab(None, None, 1, 2) == LISTEN  # the first tab with steps left
     assert opening_tab(None, None, 0, 1) == DICTATE
     assert opening_tab(None, None, 0, 0) == LISTEN  # all done
+    assert opening_tab(None, None, 0, 1, 2) == DICTATE
+    assert opening_tab(None, None, 0, 0, 1) == MEETINGS
+    assert opening_tab(None, None, 0, 0, 0) == LISTEN
+
+
+@pytest.mark.parametrize("fontset", ["mac", "windows"])
+def test_the_switch_and_the_footer_fit_with_every_tab_at_its_longest(make, monkeypatch, fontset):
+    """Three segments, each its name and "2 steps left", sit inside the window's margins with
+    room around the words; the footer's longest line ends before Done. In both font sets."""
+    from lyssna.ui import theme
+    from lyssna.ui.layout.setup import MARGIN, SEG_GAP, W, footer_status, segment_room
+
+    theme.use_fonts(fontset)
+    try:
+        w = make("mac")
+        for button in w.tabs.values():
+            button.set_status("2 steps left")
+            words = theme.text_width(button.name, theme.ui_font(13, "medium")) + theme.text_width("  2 steps left", theme.ui_font(11))
+            assert words + 2 * 12 <= segment_room(3), (fontset, button.name, words)
+        w.footer_status.set_text(footer_status(2, 2, 2))
+        w._refresh(force=True)
+        w._layout(w._shape)
+        widths = {b.width() for b in w.tabs.values()}
+        assert len(widths) == 1  # equal thirds
+        assert w.switch.x() >= MARGIN and w.switch.geometry().right() + 1 <= W - MARGIN
+        assert W - 2 * MARGIN - w.switch.width() <= 2  # as wide as the hairlines, to the pixel's rounding
+        assert all(b.words_width() + 2 * 12 <= b.width() for b in w.tabs.values())
+        a, b, c = w.tab_listen.geometry(), w.tab_dictate.geometry(), w.tab_meetings.geometry()
+        assert b.x() - (a.x() + a.width()) == c.x() - (b.x() + b.width()) == SEG_GAP
+        assert abs(w.switch.geometry().center().x() - W / 2) <= 1
+        line = footer_status(2, 2, 2)
+        assert MARGIN + theme.text_width(line, theme.ui_font(12)) + 12 <= w.done.x(), (fontset, line)
+    finally:
+        theme.use_fonts(None)
+
+
+@pytest.mark.parametrize("fontset", ["mac", "windows"])
+def test_the_subtitle_breaks_after_its_first_sentence(make, fontset):
+    from lyssna.ui import theme
+
+    theme.use_fonts(fontset)
+    try:
+        w = make("mac")
+        assert w.subtitle.lines() == ["Lyssna reads text aloud, types what you say and writes down your meetings.",
+                                      "Set up each one below."]
+    finally:
+        theme.use_fonts(None)
 
 
 def test_dictate_has_its_tab_beside_listen(window):
     assert shown(window.switch) and window.tab_listen.isChecked() and not window.tab_dictate.isChecked()
-    assert window.subtitle.value() == "Lyssna reads text aloud and types what you say. Set up each one below."
+    assert [b.name for b in window.tabs.values()] == ["Listen", "Dictate", "Meetings"]
+    assert not window.tab_meetings.isChecked()
+    assert window.subtitle.value() == ("Lyssna reads text aloud, types what you say and writes down your meetings. "
+                                       "Set up each one below.")
 
 
 def test_show_picks_the_tab(mac, ctl, monkeypatch):
     from lyssna.ui.setup_window import DICTATE, LISTEN
 
     mac.prepare(None, None, opening=True)
-    assert mac.tab == LISTEN and mac._left == (1, 2)  # no voice ready yet: Listen has a step left
+    assert mac.tab == LISTEN and mac._left == (1, 2, 2)  # no voice ready yet: Listen has a step left
     monkeypatch.setattr(ctl, "provider_configured", lambda name: True)
     mac.prepare(None, None, opening=True)
     assert mac.tab == DICTATE and mac.tab_dictate.isChecked() and not mac.tab_listen.isChecked()
@@ -177,7 +234,7 @@ def test_the_timer_never_switches_tabs(mac, ctl, monkeypatch):
 
 def test_switch_and_footer_say_what_is_left(mac):
     assert mac.tab_listen.status == "1 step left" and mac.tab_dictate.status == "2 steps left"
-    assert mac.footer_status.value() == "Listen: 1 step left · Dictate: 2 steps left"
+    assert mac.footer_status.value() == "Listen: 1 step left · Dictate: 2 steps left · Meetings: 2 steps left"
     mac._globe = "nothing"
     refresh(mac)
     assert mac.tab_dictate.status == "1 step left"
@@ -198,13 +255,13 @@ def test_each_tab_shows_only_its_own_steps(mac):
 def test_a_click_anywhere_on_a_segment_switches_tabs(mac):
     from PySide6.QtTest import QTest
 
-    for tab, name in ((mac.tab_listen, "listen"), (mac.tab_dictate, "dictate")):
+    for name, tab in mac.tabs.items():
         for fx, fy in ((0.5, 0.5), (0.95, 0.9), (0.05, 0.1)):
             mac._select_tab("dictate" if name == "listen" else "listen")
             QTest.mouseClick(tab, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                              QPoint(round(tab.width() * fx), round(tab.height() * fy)))
             assert mac.tab == name
-            assert (mac.tab_listen.isChecked(), mac.tab_dictate.isChecked()) == (name == "listen", name == "dictate")
+            assert [b.isChecked() for b in mac.tabs.values()] == [t == name for t in mac.tabs]
 
 
 def test_the_header_is_centred_as_on_the_mac(window):
@@ -215,14 +272,14 @@ def test_the_header_is_centred_as_on_the_mac(window):
     assert window.mark.geometry().top() < window.title.geometry().top() < window.subtitle.geometry().top()
     assert window.subtitle.geometry().bottom() < window.switch.geometry().top() < window.header_line.geometry().top()
     assert shown(window.header_line)
-    assert window.tab_listen.width() == window.tab_dictate.width()  # equal halves
+    assert window.tab_listen.width() == window.tab_dictate.width() == window.tab_meetings.width()  # equal thirds
 
 
 def test_the_header_and_footer_stay_outside_the_scrolling_steps(make):
-    from lyssna.ui.setup_window import DICTATE, LISTEN
+    from lyssna.ui.setup_window import DICTATE, LISTEN, MEETINGS
 
     w = make("mac")
-    for tab in (LISTEN, DICTATE):
+    for tab in (LISTEN, DICTATE, MEETINGS):
         w._select_tab(tab)
         assert w.done.parent() is w.footer and w.switch.parent() is w.header
         assert w.footer.geometry().bottom() + 1 == w.height()
@@ -264,7 +321,7 @@ def test_the_permission_step_in_its_three_states(make, machine):
                                          "click + and choose Lyssna.")
     assert shown(w.open_settings) and not shown(w.relaunch_btn) and not w.icon_permission.done
     assert shown(w.try_note) and w.try_note.value() == "The shortcut works once step 1 is done. The sample works now."
-    assert w.footer_status.value() == "Listen: 2 steps left · Dictate: 2 steps left"
+    assert w.footer_status.value() == "Listen: 2 steps left · Dictate: 2 steps left · Meetings: 2 steps left"
 
     machine.trusted = True
     w.taps_ok = lambda: False
@@ -305,7 +362,8 @@ def test_the_warning_row_follows_the_shortcuts_on_a_pc(make):
     assert shown(down.warn_text) and shown(down.relaunch_btn)
     assert down.warn_text.value() == ("Lyssna could not start its keyboard shortcuts. Quit other tools that capture "
                                       "the keyboard, then relaunch.")
-    assert down.footer_status.value() == "Listen: 2 steps left · Dictate: 1 step left"  # no Globe key on a PC
+    # No Globe key on a PC, and no computer sound to allow: the microphone is Dictate's and Meetings' permission.
+    assert down.footer_status.value() == "Listen: 2 steps left · Dictate: 1 step left · Meetings: 1 step left"
     relaunched = []
     down.relaunch = lambda: relaunched.append(1)
     down.relaunch_btn.click()
@@ -627,52 +685,18 @@ def test_no_globe_line_without_a_globe_key(make, ctl):
     assert w.dicon1.done and w.tab_dictate.status == "1 step left"  # the microphone alone decides
 
 
-# -- Dictate: the computer's sound, for meetings ---------------------------------------------
-
-
-def test_the_computer_sound_row_follows_its_permission_and_is_not_a_step(mac, ctl, monkeypatch):
-    from lyssna.ui.layout.setup import COMPUTER_SOUND_ALLOWED, COMPUTER_SOUND_ASK, COMPUTER_SOUND_OFF, COMPUTER_SOUND_OPTIONAL
-
-    asked, opened = [], []
-    sound = ["undetermined"]
-    monkeypatch.setattr(ctl, "computer_sound_status", lambda: sound[0])
-    monkeypatch.setattr(ctl, "request_computer_sound", lambda: asked.append(1))
-    monkeypatch.setattr(host, "open_target", opened.append)
-    monkeypatch.setattr(host, "SYSAUDIO_SETTINGS_URL", "x-apple.systempreferences:audio-capture")
-    mac._globe = "nothing"
-    refresh(mac)
-    left = mac._left
-    assert shown(mac.sound_row) and mac.sound_row.label.value() == COMPUTER_SOUND_ASK and not mac.sound_row.done
-    # Optional, not a problem: a plain ring (no warning mark) and a dim "Optional" after the words.
-    assert mac.sound_row.optional and shown(mac.sound_row.note) and mac.sound_row.note.value() == COMPUTER_SOUND_OPTIONAL
-    assert mac.sound_row.note.x() > mac.sound_row.label.x() + mac.sound_row.label.width() - 4
-    assert shown(mac.sound_allow) and not shown(mac.sound_settings)
-    assert mac.sound_row.y() > mac.globe_row.y() and mac.sound_row.y() < mac.dsep1.y()
-    mac.sound_allow.click()
-    refresh(mac)
-    assert asked == [1]
-    # The answer cannot always be read back: still undetermined after asking, Settings is offered.
-    assert shown(mac.sound_settings) and not shown(mac.sound_allow)
-    sound[0] = "denied"
-    refresh(mac)
-    assert mac.sound_row.label.value() == COMPUTER_SOUND_OFF and shown(mac.sound_settings)
-    mac.sound_settings.click()
-    assert opened == ["x-apple.systempreferences:audio-capture"]
-    sound[0] = "granted"
-    refresh(mac)
-    assert mac.sound_row.label.value() == COMPUTER_SOUND_ALLOWED and mac.sound_row.done
-    assert not shown(mac.sound_row.note)
-    assert not shown(mac.sound_allow) and not shown(mac.sound_settings)
-    assert mac._left == left  # never one of the steps left to do
-
-
-def test_no_computer_sound_row_where_it_cannot_be_recorded(make, ctl, monkeypatch):
+def test_the_dictate_tab_never_mentions_the_computers_sound(make, ctl):
     from lyssna.ui.setup_window import DICTATE
 
-    monkeypatch.setattr(ctl, "computer_sound_status", lambda: "unavailable")  # Windows, or a Mac before 14.2
-    w = make("pc")
+    w = make("mac")
     w._select_tab(DICTATE)
-    assert not shown(w.sound_row) and not shown(w.sound_allow) and not shown(w.sound_settings)
+    for sound in ("undetermined", "denied", "granted"):
+        ctl.sound = sound
+        refresh(w)
+        words = " ".join(v.value() for v in w.content.findChildren(type(w.dhead1)) if shown(v) and v.isVisibleTo(w.content))
+        assert "computer" not in words.lower() and "Optional" not in words
+        assert not shown(w.sound_row) and not shown(w.sound_allow) and not shown(w.sound_settings)
+        assert not shown(w.sound_why)
 
 
 # -- Dictate: Engine ---------------------------------------------------------------------------
@@ -1064,3 +1088,236 @@ def test_a_click_takes_the_focus_only_where_the_system_does_so(qapp, monkeypatch
         assert setup_window.TabButton("Listen", parent).focusPolicy() == policy
         assert widgets.PillButton("Done", parent, focusable=True).focusPolicy() == policy
         assert widgets.PillButton("Play", parent).focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+# -- Meetings ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def meetings(make):
+    """The Mac's window on the Meetings tab."""
+    from lyssna.ui.setup_window import MEETINGS
+
+    w = make("mac")
+    w._select_tab(MEETINGS)
+    return w
+
+
+def test_meetings_shows_only_its_own_steps(meetings):
+    w = meetings
+    assert [(i.number, h.value()) for i, h in ((w.micon1, w.mhead1), (w.micon2, w.mhead2), (w.micon3, w.mhead3))] == [
+        (1, "Permission"), (2, "Engine"), (3, "Try it")]
+    assert all(shown(v) for v in (w.micon1, w.mhead1, w.mic_row, w.sound_row, w.sound_why, w.micon2, w.models_row,
+                                  w.micon3, w.meeting_body, w.meeting_keys))
+    assert not any(shown(v) for v in (w.dhead1, w.dict_local, w.free_keys, w.globe_row, w.sample, w.radio_local))
+    assert w.meeting_body.value() == "Lyssna records the meeting and writes down who said what."
+
+
+def test_the_computer_sound_row_follows_its_permission_and_is_a_step(meetings, ctl, monkeypatch):
+    from lyssna.ui.layout.setup import COMPUTER_SOUND_ALLOWED, COMPUTER_SOUND_ASK, COMPUTER_SOUND_OFF, COMPUTER_SOUND_WHY
+
+    w = meetings
+    asked, opened = [], []
+    monkeypatch.setattr(ctl, "request_computer_sound", lambda: asked.append(1))
+    monkeypatch.setattr(host, "open_target", opened.append)
+    monkeypatch.setattr(host, "SYSAUDIO_SETTINGS_URL", "x-apple.systempreferences:audio-capture")
+    ctl.sound = "undetermined"
+    refresh(w)
+    assert w.sound_row.label.value() == COMPUTER_SOUND_ASK and not w.sound_row.done
+    assert shown(w.sound_allow) and not shown(w.sound_settings)
+    assert shown(w.sound_why) and w.sound_why.value() == COMPUTER_SOUND_WHY
+    assert w.mic_row.y() < w.sound_row.y() < w.sound_why.y() < w.msep1.y()
+    assert not w.micon1.done and w._left[2] == 2  # required here: Permission and Engine are left
+    w.sound_allow.click()
+    refresh(w)
+    assert asked == [1]
+    # The answer cannot always be read back: still undetermined after asking, Settings is offered.
+    assert shown(w.sound_settings) and not shown(w.sound_allow)
+    ctl.sound = "denied"
+    refresh(w)
+    assert w.sound_row.label.value() == COMPUTER_SOUND_OFF and shown(w.sound_settings) and not w.micon1.done
+    w.sound_settings.click()
+    assert opened == ["x-apple.systempreferences:audio-capture"]
+    ctl.sound = "granted"
+    refresh(w)
+    assert w.sound_row.label.value() == COMPUTER_SOUND_ALLOWED and w.sound_row.done and shown(w.sound_why)
+    assert not shown(w.sound_allow) and not shown(w.sound_settings)
+    assert w.micon1.done and w._left[2] == 1 and w.tab_meetings.status == "1 step left"
+
+
+def test_the_microphone_row_is_dictates_own(meetings, ctl, monkeypatch):
+    """One permission, one row: its state and its Allow and Open Settings are Dictate's."""
+    from lyssna.ui.setup_window import DICTATE, MEETINGS
+
+    w = meetings
+    asked, opened = [], []
+    monkeypatch.setattr(ctl, "request_microphone", lambda: asked.append(1))
+    monkeypatch.setattr(host, "open_target", opened.append)
+    ctl.sound = "granted"
+    ctl.mic = "undetermined"
+    refresh(w)
+    assert shown(w.mic_row) and shown(w.mic_allow) and not w.micon1.done
+    assert w.mic_row.label.value() == "Allow the microphone so Lyssna can hear you"
+    w.mic_allow.click()
+    assert asked == [1]
+    ctl.mic = "denied"
+    refresh(w)
+    assert shown(w.mic_settings)
+    w.mic_settings.click()
+    assert opened == [host.MIC_SETTINGS_URL]
+    for tab in (DICTATE, MEETINGS):  # the same row, in the same place, on both tabs
+        w._select_tab(tab)
+        assert shown(w.mic_row) and w.mic_row.label.value() == "Microphone access is off. Turn it on in Settings."
+    w._select_tab(DICTATE)
+    dictate_y = w.mic_row.y()
+    w._select_tab(MEETINGS)
+    assert w.mic_row.y() == dictate_y  # Permission's first row sits where Dictate's does
+    ctl.mic = "granted"
+    refresh(w)
+    assert w.micon1.done and w.mic_row.label.value() == "Microphone allowed"
+
+
+def test_meetings_rows_line_up_with_dictates(make, ctl):
+    """Same left edges and row rhythm as Dictate: step icons, headings, status rows, pills and hairlines."""
+    from lyssna.ui.setup_window import DICTATE, MEETINGS
+
+    w = make("mac")
+    ctl.mic = "undetermined"
+    w._select_tab(DICTATE)
+    refresh(w)
+    d = {"icon": w.dicon1.geometry(), "head": w.dhead1.geometry(), "row": w.mic_row.geometry(),
+         "pill": w.mic_allow.geometry(), "sep": w.dsep1.geometry(), "icon2": w.dicon2.x(), "head2": w.dhead2.x()}
+    w._select_tab(MEETINGS)
+    refresh(w)
+    assert w.micon1.geometry() == d["icon"] and w.mhead1.geometry() == d["head"]
+    assert w.mic_row.geometry() == d["row"] and w.mic_allow.geometry() == d["pill"]
+    assert (w.micon2.x(), w.mhead2.x()) == (d["icon2"], d["head2"]) and w.micon3.x() == d["icon2"]
+    for sep in (w.msep1, w.msep2):
+        assert (sep.x(), sep.width(), sep.height()) == (d["sep"].x(), d["sep"].width(), d["sep"].height())
+    assert w.sound_row.x() == w.mic_row.x() == w.models_row.x()
+    assert w.sound_allow.geometry().right() == w.mic_allow.geometry().right()  # pills end on one edge
+    # Two lines, each as tall as its pill, 10 apart: the gap between Dictate's microphone and Globe key lines.
+    assert w.sound_allow.y() - w.mic_allow.y() == w.mic_allow.height() + 10
+    # The lines under the rows start where the rows' words do.
+    words_x = w.mic_row.x() + w.mic_row.label.x()
+    assert w.sound_why.x() == words_x and w.models_note.x() == words_x
+    assert w.meeting_body.x() == w.mhead3.x()
+
+
+def test_meetings_engine_step_downloads_the_models_a_transcript_needs(meetings, ctl, monkeypatch):
+    from lyssna.dictation import models as dictation_models
+
+    w = meetings
+    assert shown(w.models_row) and w.models_row.label.value() == "Speech models not downloaded yet" and not w.micon2.done
+    assert shown(w.models_download) and w.models_download.text() == "Download"
+    from lyssna.ui.layout.setup import _size_text
+
+    size = _size_text(sum(m.total_bytes for m in ctl.meeting_models()))
+    assert w.models_note.value() == f"Your meetings stay on this Mac. One download of {size}."
+    started = []
+    monkeypatch.setattr(models.ModelDownload, "start", lambda self, on_done=None: started.append(self.model.name))
+    w.models_download.click()
+    expected = {m.name for m in ctl.meeting_models()}
+    assert set(started) == expected and dictation_models.SPEAKER_EMBEDDING.name in expected
+    monkeypatch.setattr(models.ModelDownload, "active", lambda self: True)
+    monkeypatch.setattr(models.ModelDownload, "total_bytes", 100, raising=False)
+    for model in ctl.meeting_models():
+        model.download().total_bytes, model.download().done_bytes = 100, 50
+    refresh(w)
+    assert w.models_row.label.value() == "Downloading the speech models"
+    assert shown(w.models_progress) and w.models_progress_text.value() == "50%" and not shown(w.models_download)
+    monkeypatch.setattr(models.ModelDownload, "active", lambda self: False)
+    monkeypatch.setattr(models.ModelSet, "present", lambda self: True)
+    refresh(w)
+    assert w.models_row.label.value() == "Speech models ready" and w.micon2.done and not shown(w.models_download)
+    assert w.models_note.value() == "Your meetings stay on this Mac."
+
+
+def test_meetings_engine_is_its_own_whatever_dictation_uses(meetings, ctl, monkeypatch):
+    """Online dictation does not make meetings ready: they always run on this computer."""
+    monkeypatch.setattr(ctl, "dictation_key_state", lambda name: True)
+    ctl.cfg = config.update(**{"dictation.transcriber": "openai", "dictation.cleaner": "haiku"})
+    refresh(meetings)
+    assert not meetings.micon2.done and shown(meetings.models_download)
+
+
+def test_meetings_try_it_shows_the_meeting_shortcut(meetings, ctl):
+    from lyssna.ui.setup_window import key_caps
+
+    assert ctl.cfg["hotkeys"]["meeting"] == "ctrl+alt+m"
+    assert meetings.meeting_keys.labels == key_caps("ctrl+alt+m", host.hotkey_table)
+    expected = ["⌃", "⌥", "M"] if sys.platform == "darwin" else ["Ctrl", "Alt", "M"]
+    assert meetings.meeting_keys.labels == expected
+    assert (meetings.meeting_text.value(), meetings.meeting_after.value()) == ("Press", "to start or stop.")
+    assert meetings.meeting_text.y() < meetings.meeting_keys.y() + meetings.meeting_keys.height()
+    ctl.cfg = config.update(**{"hotkeys.meeting": "ctrl+shift+r"})
+    refresh(meetings)
+    assert meetings.meeting_keys.labels == key_caps("ctrl+shift+r", host.hotkey_table)
+
+
+def test_the_call_line_follows_ask_to_record_calls(meetings, ctl, monkeypatch):
+    from lyssna.menu import DETECT_CALLS_TITLE
+
+    assert not shown(meetings.calls_note)  # no call detection on this computer (conftest): nothing promised
+    monkeypatch.setattr(ctl, "calls_available", lambda: True)
+    ctl.detect_calls_enabled = True
+    refresh(meetings)
+    assert shown(meetings.calls_note) and DETECT_CALLS_TITLE in meetings.calls_note.value()
+    assert meetings.calls_note.value() == ("When a call starts, Lyssna asks if you want to record it. "
+                                           "You can turn this off with Ask to Record Calls in Settings.")
+    ctl.detect_calls_enabled = False
+    refresh(meetings)
+    assert meetings.calls_note.value() == "Lyssna can ask when a call starts. Turn on Ask to Record Calls in Settings."
+    assert len(meetings.calls_note.lines()) == 1
+
+
+def test_meetings_on_a_pc_record_only_the_microphone(make, ctl, monkeypatch):
+    from lyssna.ui.layout.setup import MIC_ONLY_PC
+    from lyssna.ui.setup_window import MEETINGS
+
+    monkeypatch.setattr(ctl, "calls_available", lambda: True)  # even so, a PC's window promises no call offer
+    w = make("pc")
+    w._select_tab(MEETINGS)
+    assert MIC_ONLY_PC == "On Windows only the microphone is recorded for now, so the transcript holds only what you say."
+    assert shown(w.mic_row) and shown(w.mic_only) and w.mic_only.value() == MIC_ONLY_PC
+    assert not shown(w.sound_row) and not shown(w.sound_why) and not shown(w.sound_allow)
+    assert w.mic_row.y() < w.mic_only.y() < w.msep1.y()
+    assert w.micon1.done and w.tab_meetings.status == "1 step left"  # the microphone alone decides
+    assert w.meeting_keys.labels == ["Ctrl", "Alt", "M"] if sys.platform == "win32" else w.meeting_keys.labels
+    ctl.mic = "undetermined"
+    refresh(w)
+    assert not w.micon1.done and w.tab_meetings.status == "2 steps left"
+
+
+def test_meetings_on_a_mac_that_cannot_record_its_sound(make, ctl):
+    from lyssna.ui.layout.setup import MIC_ONLY_MAC
+    from lyssna.ui.setup_window import MEETINGS
+
+    ctl.sound = "unavailable"  # a Mac before 14.2
+    w = make("mac")
+    w._select_tab(MEETINGS)
+    assert shown(w.mic_only) and w.mic_only.value() == MIC_ONLY_MAC and not shown(w.sound_row)
+    assert w.micon1.done
+
+
+def test_meetings_steps_left_in_the_switch_and_the_footer(make, ctl, monkeypatch):
+    w = make("mac")
+    assert w.tab_meetings.status == "2 steps left" and w.footer_status.value().endswith("Meetings: 2 steps left")
+    ctl.sound = "granted"
+    refresh(w)
+    assert w.tab_meetings.status == "1 step left" and w.tab_meetings.accessibleName() == "Meetings, 1 step left"
+    monkeypatch.setattr(models.ModelSet, "present", lambda self: True)
+    refresh(w)
+    assert w.tab_meetings.status == "ready" and w.footer_status.value().endswith("Meetings ready")
+
+
+def test_a_fresh_open_lands_on_meetings_when_only_meetings_is_left(make, ctl, machine, monkeypatch):
+    from lyssna.ui.setup_window import MEETINGS
+
+    machine.globe = "nothing"
+    ctl.sound = "granted"
+    w = make("mac")
+    monkeypatch.setattr(ctl, "provider_configured", lambda name: True)
+    monkeypatch.setattr(models.ModelSet, "present", lambda self: self.name not in {m.name for m in models.SPEAKERS})
+    w.prepare(None, None, opening=True)
+    assert w._left == (0, 0, 1) and w.tab == MEETINGS and w.tab_meetings.isChecked()
