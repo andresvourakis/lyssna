@@ -1,22 +1,17 @@
 """The docked progress capsule and the idle squiggle, the twin of Sliver in legacy/ui/widgets.py.
 
 Docked during a reading, the sliver is a slim capsule flush with the screen edge whose fill shows
-progress from the bottom up. The fill is alive while reading: a slowly drifting gradient body,
-soft white sparks rising through it, a breathing glow at the waterline and a small bloom each
-time a sentence lands. Paused, no new sparks are born, the drift stops and the fill dims. On the
-bottom edge the whole capsule lies flat, turned a quarter clockwise, so the fill grows from the
-left and the sparks drift right.
+progress from the bottom up: a plain bar in the theme's accent colour that rises smoothly as
+each sentence lands. Paused, the fill dims. On the bottom edge the whole capsule lies flat,
+turned a quarter clockwise, so the fill grows from the left.
 
 At rest (set_rest(True), the idle pill when nothing plays) there is no capsule, only the wave from
 the Lyssna logo: a dark grey line over a slightly wider soft white halo, the same in light and dark
 mode. It is still but for wave(): one ripple running along it, when the owner asks.
 
-The Mac builds this from Core Animation layers: a gradient layer with three looping drifts, a
-particle emitter and a keyframed path. Qt has none of these, so everything is painted here from a
-few numbers (the same numbers the Mac's layers use) and one QTimer drives them all. The timer runs
-only while the view is on screen and something moves (a reading playing, sparks still aloft, the
-waterline easing, a bloom, a ripple), so a paused or hidden sliver costs nothing. With
-theme.reduce_motion() the view paints the still state.
+Everything is painted here and one QTimer drives what moves. The timer runs only while the view
+is on screen and something moves (the fill easing to a new level, a ripple), so a still, paused
+or hidden sliver costs nothing. With theme.reduce_motion() the fill jumps to each new level.
 
 Sizes and the squiggle's points come from layout/wave.py in the Mac's y-up coordinates; they are
 flipped here into Qt's y-down widget coordinates."""
@@ -24,12 +19,11 @@ flipped here into Qt's y-down widget coordinates."""
 from __future__ import annotations
 
 import math
-import random
 import time
 from collections.abc import Callable
 
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QTransform
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
 from . import theme
@@ -47,31 +41,10 @@ from .layout.wave import (
     squiggle_size,
 )
 
-CAP = 7.0              # height of the waterline glow
-BLOOM = 22.0           # diameter of the sentence bloom
-BLOOM_SECS = 0.75
-WATERLINE_SECS = 0.35  # the waterline eases up (or back on a seek) over this long
+WATERLINE_SECS = 0.35  # the fill eases up (or back on a seek) over this long
 DIM = 0.45             # the fill's opacity while paused
 
-# The drifts, each a slow ease-in-out ping-pong (seconds one way). Unrelated periods layered
-# together stop looking like a loop at all.
-HUE_SECS = 6.7         # the light wanders
-SPLIT_SECS = 5.3       # the split between the tones shifts
-SWING_SECS = 8.1       # the ends of the gradient swap
-BREATHE_SECS = 2.6     # the waterline glow breathes
-BREATHE_LOW = 0.45
-STILL_BREATHE = 0.72   # the glow's opacity when motion is reduced
-
-# The sparks: the Mac emitter cell's numbers.
-SPARK_RATE = 2.2                      # born per second while playing
-SPARK_LIFE, SPARK_LIFE_RANGE = 2.4, 0.8
-SPARK_SPEED, SPARK_SPEED_RANGE = 11.0, 6.0
-SPARK_SWAY = 0.35                     # radians of the cone they rise in
-SPARK_SCALE_SPEED, SPARK_SCALE_RANGE = 0.34, 0.08
-SPARK_ALPHA, SPARK_FADE = 0.95, 0.42  # start opacity, and how much it loses per second
-SPARK_SIZE = 12.0                     # the dot at scale 1
-
-FPS = 30.0       # sparks and drifts
+FPS = 30.0       # the fill's tween
 WAVE_FPS = 60.0  # the ripple, which moves faster
 
 
@@ -100,22 +73,6 @@ def blend(a: QColor, b: QColor, f: float) -> QColor:
                            a.blueF() + (b.blueF() - a.blueF()) * f, a.alphaF() + (b.alphaF() - a.alphaF()) * f)
 
 
-def _linear(c: float) -> float:
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def _encoded(c: float) -> float:
-    return 12.92 * c if c <= 0.0031308 else 1.055 * max(0.0, c) ** (1 / 2.4) - 0.055
-
-
-def blend_linear(a: QColor, b: QColor, f: float) -> QColor:
-    """`a` blended toward `b` by `f` in linear light: how Core Animation moves a layer's colours
-    from one value to another (its midpoints lighter than a blend of the sRGB numbers)."""
-    rgb = [_encoded(_linear(x) + (_linear(y) - _linear(x)) * f)
-           for x, y in ((a.redF(), b.redF()), (a.greenF(), b.greenF()), (a.blueF(), b.blueF()))]
-    return QColor.fromRgbF(*rgb, a.alphaF() + (b.alphaF() - a.alphaF()) * f)
-
-
 def ripple_phase(age: float) -> float:
     """The squiggle's phase `age` seconds into a ripple: eased in and out, 0 at both ends (the
     continuous form of layout.wave.wave_phases)."""
@@ -130,53 +87,27 @@ def _rounded(rect: QRectF, radius: float) -> QPainterPath:
     return path
 
 
-class _Spark:
-    """One soft white dot rising through the fill, in the upright capsule's coordinates (origin
-    at its centre, y down)."""
-
-    __slots__ = ("age", "life", "s0", "vx", "vy", "x0", "y0")
-
-    def __init__(self, x0: float, y0: float, vx: float, vy: float, life: float, s0: float):
-        self.x0, self.y0, self.vx, self.vy, self.life, self.s0 = x0, y0, vx, vy, life, s0
-        self.age = 0.0
-
-    def alpha(self) -> float:
-        return max(0.0, SPARK_ALPHA - SPARK_FADE * self.age)
-
-    def pos(self) -> tuple[float, float]:
-        return self.x0 + self.vx * self.age, self.y0 + self.vy * self.age
-
-    def size(self) -> float:
-        return SPARK_SIZE * (self.s0 + SPARK_SCALE_SPEED * self.age)
-
-
 class Sliver(QWidget):
     """The docked capsule (reading) or the idle squiggle (set_rest(True)). set_state() sets the
-    progress, the paused look, the edge and whether it plays; pulse() blooms; wave() ripples the
-    squiggle. `slide` pushes the squiggle out past its edge and fades it (auto-hide); the view
-    clips it, so it never shows past the screen edge. on_enter() hears the cursor arrive, from
+    progress, the paused look and the edge; wave() ripples the squiggle. `slide` pushes the
+    squiggle out past its edge and fades it (auto-hide); the view clips it, so it never shows past
+    the screen edge. on_enter() hears the cursor arrive, from
     Qt's enter event (where that does not reach a window in the background, the player's panel
     watches instead and leaves on_enter unset: FloatingPanel.watch_enter)."""
 
-    def __init__(self, parent: QWidget | None = None, edge: str = "left", seed: int | None = None):
+    def __init__(self, parent: QWidget | None = None, edge: str = "left"):
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.fraction = 0.0
         self.dim = False
-        self.playing = False
         self.edge = edge
         self.rest = False
         self.slide = 0.0  # points the squiggle is pushed out past the edge, 0..SLIVER_W
         self.on_enter: Callable[[], None] | None = None
         self._shown = 0.0         # the fraction drawn now (it eases toward `fraction`)
         self._shown_dim = 1.0     # the fill's opacity drawn now
-        self._from = (0.0, 1.0)   # where the waterline tween started
-        self._tween: float | None = None  # seconds into the waterline tween
-        self._t = 0.0             # the drift clock: runs only while playing (the Mac's freeze and thaw)
-        self._sparks: list[_Spark] = []
-        self._births = 0.0
-        self._rng = random.Random(seed)
-        self._bloom: float | None = None  # seconds into a bloom
+        self._from = (0.0, 1.0)   # where the fill's tween started
+        self._tween: float | None = None  # seconds into the fill's tween
         self._ripple: float | None = None  # seconds into a ripple
         self._last: float | None = None
         self._timer = QTimer(self)
@@ -192,7 +123,7 @@ class Sliver(QWidget):
         self._ensure_timer()
         self.update()
 
-    def set_state(self, fraction: float, dim: bool, edge: str, playing: bool = False) -> None:
+    def set_state(self, fraction: float, dim: bool, edge: str) -> None:
         fraction = max(0.0, min(1.0, float(fraction)))
         if fraction != self.fraction or bool(dim) != self.dim:
             if self.isVisible() and not theme.reduce_motion():
@@ -203,7 +134,6 @@ class Sliver(QWidget):
         self.fraction = fraction
         self.dim = bool(dim)
         self.edge = edge
-        self.playing = bool(playing)
         if self._tween is None:
             self._shown, self._shown_dim = fraction, (DIM if self.dim else 1.0)
         self._ensure_timer()
@@ -212,13 +142,6 @@ class Sliver(QWidget):
     def set_slide(self, points: float) -> None:
         self.slide = max(0.0, min(SLIVER_W, float(points)))
         self.update()
-
-    def pulse(self) -> None:
-        """A sentence landed: a soft bloom swells out of the waterline and dissolves."""
-        if not self.playing or theme.reduce_motion():
-            return
-        self._bloom = 0.0
-        self._ensure_timer()
 
     def wave(self) -> None:
         """At rest: one ripple along the squiggle, ending on the resting shape."""
@@ -240,9 +163,6 @@ class Sliver(QWidget):
         """Is the frame timer running?"""
         return self._timer.isActive()
 
-    def sparks(self) -> int:
-        return len(self._sparks)
-
     # -- the frame timer ----------------------------------------------------------------------
 
     def _needs_timer(self) -> bool:
@@ -250,7 +170,7 @@ class Sliver(QWidget):
             return False
         if self.rest:
             return self._ripple is not None
-        return self.playing or bool(self._sparks) or self._tween is not None or self._bloom is not None
+        return self._tween is not None
 
     def _ensure_timer(self) -> None:
         if self._needs_timer():
@@ -293,15 +213,6 @@ class Sliver(QWidget):
                 if self._ripple >= WAVE_SECS:
                     self._ripple = None
             return
-        if self.playing:
-            self._t += dt
-            self._births += dt * SPARK_RATE
-            while self._births >= 1.0:
-                self._births -= 1.0
-                self._spawn()
-        for s in self._sparks:
-            s.age += dt
-        self._sparks = [s for s in self._sparks if s.age < s.life and s.alpha() > 0.0]
         if self._tween is not None:
             self._tween += dt
             u = min(1.0, self._tween / WATERLINE_SECS)
@@ -311,35 +222,12 @@ class Sliver(QWidget):
             self._shown_dim = self._from[1] + (target_dim - self._from[1]) * e
             if u >= 1.0:
                 self._tween = None
-        if self._bloom is not None:
-            self._bloom += dt
-            if self._bloom >= BLOOM_SECS:
-                self._bloom = None
 
-    def _spawn(self) -> None:
-        r = self._rng
-        half = (CAPSULE_W - 3.0) / 2
-        speed = r.uniform(SPARK_SPEED - SPARK_SPEED_RANGE, SPARK_SPEED + SPARK_SPEED_RANGE)
-        a = r.uniform(-SPARK_SWAY / 2, SPARK_SWAY / 2)
-        self._sparks.append(_Spark(r.uniform(-half, half), CAPSULE_H / 2 - 2.0, speed * math.sin(a), -speed * math.cos(a),
-                                   r.uniform(SPARK_LIFE - SPARK_LIFE_RANGE, SPARK_LIFE + SPARK_LIFE_RANGE),
-                                   r.uniform(0.0, SPARK_SCALE_RANGE)))
-
-    def preview_moment(self, t: float = 3.4, seed: int = 7, bloom: float | None = None) -> None:
-        """Freeze a representative moment for a screenshot: the drift `t` seconds in, a few
-        seconds of sparks aloft, optionally a bloom `bloom` seconds old."""
-        self._rng = random.Random(seed)
-        self._sparks, self._births, self._tween = [], 0.0, None
+    def settle(self) -> None:
+        """Land the fill where it is going, for a still picture."""
+        self._tween = None
         self._shown, self._shown_dim = self.fraction, (DIM if self.dim else 1.0)
-        playing, self.playing = self.playing, True
-        start = max(0.0, t - 4.0)
-        self._t = start
-        steps = round((t - start) * FPS)
-        for _ in range(steps):
-            self.advance(1 / FPS)
-        self.playing = playing
-        self._t = t
-        self._bloom = bloom
+        self._ensure_timer()
         self.update()
 
     # -- geometry -----------------------------------------------------------------------------
@@ -373,24 +261,15 @@ class Sliver(QWidget):
             self._paint_capsule(p)
         p.end()
 
-    def _tones(self) -> list[QColor]:
-        """The gradient's three tones, from the accent (graphite: the content colour), drifted to the clock."""
-        accent = theme.accent()
-        light = blend(accent, QColor(255, 255, 255), 0.28)
-        deep = blend(accent, QColor(0, 0, 0), 0.22)
-        e = 0.0 if theme.reduce_motion() else drift(self._t, HUE_SECS)
-        return [blend_linear(a, b, e) for a, b in zip((light, accent, deep), (accent, light, accent), strict=True)]
-
     def _paint_capsule(self, p: QPainter) -> None:
         W, H = CAPSULE_W, CAPSULE_H
-        still = theme.reduce_motion()
         p.save()
         p.setTransform(self._transform(), True)
         body = QRectF(-W / 2, -H / 2, W, H)
         p.fillPath(_rounded(body, W / 2), theme.surface(0.97))
 
-        # The fill, painted into its own little image and cut to the waterline, so the sparks,
-        # the glow and the bloom stay inside it the way the Mac's clip layer keeps them.
+        # The fill: the accent from a lighter to a deeper tone, painted into its own little image
+        # and cut to the waterline, then laid on at the paused or playing opacity.
         dpr = max(1.0, p.device().devicePixelRatioF())
         img = QImage(max(1, math.ceil(W * dpr)), max(1, math.ceil(H * dpr)), QImage.Format.Format_ARGB32_Premultiplied)
         img.setDevicePixelRatio(dpr)
@@ -399,18 +278,13 @@ class Sliver(QWidget):
         q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         q.translate(W / 2, H / 2)
 
-        e_split = 0.0 if still else drift(self._t, SPLIT_SECS)
-        e_swing = 0.0 if still else drift(self._t, SWING_SECS)
-        # A CAGradientLayer works out its gradient in the layer's unit square (y up) and then
-        # stretches that square over its bounds, so on this tall, thin capsule a gradient from
-        # (0, 0) to (1, 1) runs from corner to corner rather than at 45 degrees. Drawn the same
-        # way here: in the unit square, under a transform that stretches it over the body.
-        grad = QLinearGradient(QPointF(0.0 + 1.0 * e_swing, 0.0 + 0.15 * e_swing),
-                               QPointF(1.0 - 1.0 * e_swing, 1.0 - 0.15 * e_swing))
-        tones = self._tones()
-        grad.setColorAt(0.0, tones[0])
-        grad.setColorAt(0.32 + (0.72 - 0.32) * e_split, tones[1])
-        grad.setColorAt(1.0, tones[2])
+        # As a CAGradientLayer does: worked out in the unit square (y up) and stretched over the
+        # body, so the gradient runs from corner to corner of the tall, thin capsule.
+        accent = theme.accent()
+        grad = QLinearGradient(QPointF(0.0, 0.0), QPointF(1.0, 1.0))
+        grad.setColorAt(0.0, blend(accent, QColor(255, 255, 255), 0.28))
+        grad.setColorAt(0.32, accent)
+        grad.setColorAt(1.0, blend(accent, QColor(0, 0, 0), 0.22))
         q.save()
         q.translate(-W / 2, H / 2)
         q.scale(W, -H)
@@ -419,36 +293,6 @@ class Sliver(QWidget):
 
         fill_h = max(W, H * self._shown)
         top = H / 2 - fill_h
-        if self._sparks and not still:
-            q.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)  # additive, like the emitter
-            for s in self._sparks:
-                size, alpha = s.size(), s.alpha()
-                if size <= 0.2 or alpha <= 0.0:
-                    continue
-                x, y = s.pos()
-                r = size / 2
-                dot = QRadialGradient(QPointF(x, y), r)
-                dot.setColorAt(0.0, QColor.fromRgbF(1, 1, 1, alpha))
-                dot.setColorAt(0.35, QColor.fromRgbF(1, 1, 1, 0.55 * alpha))
-                dot.setColorAt(1.0, QColor.fromRgbF(1, 1, 1, 0.0))
-                q.setPen(Qt.PenStyle.NoPen)
-                q.setBrush(dot)
-                q.drawEllipse(QPointF(x, y), r, r)
-            q.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-
-        breathe = STILL_BREATHE if still else BREATHE_LOW + (1.0 - BREATHE_LOW) * drift(self._t, BREATHE_SECS)
-        cap = QLinearGradient(QPointF(0, top), QPointF(0, top + CAP))
-        cap.setColorAt(0.0, QColor.fromRgbF(1, 1, 1, 0.42 * breathe))
-        cap.setColorAt(1.0, QColor.fromRgbF(1, 1, 1, 0.0))
-        q.fillRect(QRectF(-W / 2, top, W, CAP), cap)
-
-        if self._bloom is not None and not still:
-            e = EASE_OUT.valueForProgress(min(1.0, self._bloom / BLOOM_SECS))
-            r = BLOOM / 2 * (0.25 + 0.75 * e)
-            q.setPen(Qt.PenStyle.NoPen)
-            q.setBrush(QColor.fromRgbF(1, 1, 1, 0.7 * (1.0 - e)))
-            q.drawEllipse(QPointF(0, top), r, r)
-
         outside = QPainterPath()
         outside.addRect(body.adjusted(-1, -1, 1, 1))
         outside = outside.subtracted(_rounded(QRectF(-W / 2, top, W, fill_h), W / 2))

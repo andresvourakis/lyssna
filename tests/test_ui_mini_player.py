@@ -1342,55 +1342,61 @@ def test_toast_anchor_is_the_pill_and_its_edge(pill):
 def sliver(qapp):
     from lyssna.ui.sliver import Sliver
 
-    s = Sliver(None, "left", seed=1)
+    s = Sliver(None, "left")
     yield s
     s.hide()
     s.deleteLater()
 
 
-def test_the_sliver_animates_only_on_screen_and_playing(sliver, monkeypatch):
+def test_the_sliver_animates_only_while_the_fill_moves(sliver, monkeypatch):
     from lyssna.ui import theme
 
-    sliver.set_state(0.4, False, "left", playing=True)
+    sliver.set_state(0.4, False, "left")
     assert not sliver.animating()  # not on screen
     sliver.show()
-    assert sliver.animating()
+    assert not sliver.animating()  # on screen, but nothing moves
+    sliver.set_state(0.6, False, "left")
+    assert sliver.animating()  # the fill eases up
     sliver.hide()
     assert not sliver.animating()  # every animation stops with the view
     sliver.show()
-    sliver.set_state(0.4, True, "left", playing=False)
-    pump(until=lambda: not sliver.animating())  # paused: the tween and the sparks aloft finish, then nothing
+    pump(until=lambda: not sliver.animating())  # the tween lands, then nothing
+    assert sliver._shown == pytest.approx(0.6)
+    sliver.set_state(0.6, False, "left")
+    assert not sliver.animating()  # the same state again: still nothing
     monkeypatch.setattr(theme, "reduce_motion", lambda: True)
-    sliver.set_state(0.5, False, "left", playing=True)
-    assert not sliver.animating()  # Reduce Motion: the still state
+    sliver.set_state(0.8, False, "left")
+    assert not sliver.animating() and sliver._shown == 0.8  # Reduce Motion: the fill jumps
 
 
-def test_sparks_are_born_while_playing_and_die_out_when_paused(sliver):
-    sliver.set_state(0.5, False, "left", playing=True)
-    for _ in range(90):
-        sliver.advance(1 / 30)
-    assert 3 <= sliver.sparks() <= 12  # about 2.2 a second, living about 2.4 seconds
-    sliver.set_state(0.5, True, "left", playing=False)
-    for _ in range(120):
-        sliver.advance(1 / 30)
-    assert sliver.sparks() == 0
-
-
-def test_the_waterline_eases_and_a_bloom_only_while_playing(sliver):
+def test_the_fill_follows_progress(sliver):
+    sliver.set_state(0.3, False, "left")
+    assert sliver._shown == pytest.approx(0.3)  # off screen: no tween, straight there
     sliver.show()
-    sliver.set_state(0.2, False, "left", playing=True)
-    sliver.advance(1.0)
-    sliver.set_state(0.8, False, "left", playing=True)
+    sliver.set_state(0.8, False, "left")
     sliver.advance(0.1)
-    assert 0.2 < sliver._shown < 0.8
+    assert 0.3 < sliver._shown < 0.8  # eased between sentences
     sliver.advance(0.3)
     assert sliver._shown == pytest.approx(0.8)
-    sliver.pulse()
-    assert sliver._bloom == 0.0
-    sliver.set_state(0.8, True, "left", playing=False)
-    sliver._bloom = None
-    sliver.pulse()
-    assert sliver._bloom is None
+    sliver.set_state(0.5, False, "left")  # a seek back eases down
+    sliver.advance(1.0)
+    assert sliver._shown == pytest.approx(0.5)
+    sliver.set_state(7.0, False, "left")
+    sliver.settle()
+    assert sliver.fraction == 1.0 and sliver._shown == 1.0  # clamped
+
+
+def test_paused_dims_the_fill(sliver):
+    from lyssna.ui.sliver import DIM
+
+    sliver.set_state(0.5, False, "left")
+    assert sliver._shown_dim == 1.0
+    sliver.set_state(0.5, True, "left")
+    assert sliver._shown_dim == DIM
+    sliver.show()
+    sliver.set_state(0.5, False, "left")
+    sliver.advance(1.0)
+    assert sliver._shown_dim == pytest.approx(1.0)
 
 
 def test_the_squiggle_ripples_once_and_ends_at_rest(sliver):

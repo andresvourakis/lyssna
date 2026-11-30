@@ -696,7 +696,6 @@ class MiniPlayer(FloatingPanel):
         self._anchor = (0.0, 0.0)  # (edge coord, centre along the edge) the docked forms hang off
         self._watch: QTimer | None = None  # hover poll while the pill or the menu is open
         self._outside_since: float | None = None
-        self._last_chunk = (None, -1)  # (session, index) last shown, to bloom the sliver per sentence
         self._tip = ""
         self._badge_tip = ""
         self._pending_done = None  # completion token of the running scale animation
@@ -1413,11 +1412,7 @@ class MiniPlayer(FloatingPanel):
         if st is None:
             return
         frac = st.position / st.duration if st.duration > 0 else 0.0
-        self.sliver.set_state(frac, st.state != "playing", self.dock or "left", playing=st.state == "playing")
-        if (st.session, st.index) != self._last_chunk:
-            if self._last_chunk[0] == st.session and self.form == "sliver":
-                self.sliver.pulse()
-            self._last_chunk = (st.session, st.index)
+        self.sliver.set_state(frac, st.state != "playing", self.dock or "left")
 
     def _cancel_anim(self) -> None:
         self._stop_watch()
@@ -2327,11 +2322,11 @@ def _preview(setup: Callable[[MiniPlayer], None]) -> QWidget:
     return mp.panel
 
 
-def _docked(edge: str, state: str = "playing", frac: float = 0.4, bloom: float | None = 0.3):
+def _docked(edge: str, state: str = "playing", frac: float = 0.4):
     def setup(mp: MiniPlayer) -> None:
         mp.layout = {"dock": edge, "x": 0.0, "y": 0.5}
         mp._update(_reading(state, position=frac * 334.0))
-        mp.sliver.preview_moment(bloom=bloom if state == "playing" else None)
+        mp.sliver.settle()
     return setup
 
 
@@ -2504,8 +2499,10 @@ PREVIEWS = {
     "player.card-scrubbing": lambda: _preview(_scrubbing),
     "player.card-long": lambda: _preview(lambda mp: mp._update(_reading(index=128, total=240, position=1834.0,
                                                                         duration=3460.0, speed=1.75))),
+    "player.sliver-empty": lambda: _preview(_docked("right", frac=0.0)),
     "player.sliver": lambda: _preview(_docked("right")),
     "player.sliver-paused": lambda: _preview(_docked("right", "paused")),
+    "player.sliver-full": lambda: _preview(_docked("right", frac=1.0)),
     "player.sliver-bottom": lambda: _preview(_docked("bottom", frac=0.65)),
     "player.pill": lambda: _preview(_hovered("right")),
     "player.pill-flat": lambda: _preview(_hovered("bottom")),
