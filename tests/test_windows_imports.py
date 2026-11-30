@@ -145,9 +145,9 @@ SCRIPT = textwrap.dedent(
     assert all(pieces.values()), pieces
     ctl = Controller()  # builds its dictation session with them
     assert ctl.dictation.recorder is not None, "no recorder"
-    # Meetings: the microphone alone here, nothing to allow for the computer's sound.
-    assert ctl.computer_sound_status() == "unavailable", ctl.computer_sound_status()
-    assert host.SYSAUDIO_SETTINGS_URL is None and not host.sysaudio.AVAILABLE, host.SYSAUDIO_SETTINGS_URL
+    # Meetings: the microphone and the computer's sound, with nothing to allow for the computer's sound.
+    assert ctl.computer_sound_status() == "granted", ctl.computer_sound_status()
+    assert host.SYSAUDIO_SETTINGS_URL is None and host.sysaudio.AVAILABLE, host.SYSAUDIO_SETTINGS_URL
     import tomllib
     assert tomllib.loads(config.TEMPLATE)["hotkeys"]["meeting"] == "ctrl+alt+m", config.TEMPLATE
     assert "say" not in providers.REGISTRY and providers.local_fallback() == "kokoro", (
