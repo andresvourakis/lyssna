@@ -143,7 +143,7 @@ class LyssnaApp:
             mp.read_key = pretty(hk["speak"])
             mp.meeting_key = pretty(hk["meeting"])
             mp.meeting_auto_hide = self._meeting_option("hide_indicator")
-            self.tray.on_hide_indicator = mp.set_meeting_auto_hide  # Settings > Hide While Recording, live
+            self.tray.on_hide_indicator = mp.set_meeting_auto_hide  # Settings > Hide Pill During Meetings, live
             mp.tip = Tip()
             self.ctl.subscribe(mp.update)
             self.ctl.subscribe_dictation(mp.dictation_update)

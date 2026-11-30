@@ -273,7 +273,7 @@ def test_ask_to_record_calls_shows_where_the_computer_can_tell_and_is_persisted(
 
 
 def test_hide_while_recording_is_persisted_and_applied_to_the_pill_at_once(tray):
-    assert rules.HIDE_INDICATOR_TITLE == "Hide While Recording"
+    assert rules.HIDE_INDICATOR_TITLE == "Hide Pill During Meetings"
     applied = []
     tray.on_hide_indicator = applied.append
     item = find(tray.settings_menu, rules.HIDE_INDICATOR_TITLE)

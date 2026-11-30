@@ -1332,7 +1332,7 @@ class Controller:
         return bool(self._meeting_section().get("hide_indicator", config.DEFAULTS["meeting"]["hide_indicator"]))
 
     def set_hide_indicator(self, enabled: bool) -> None:
-        """Hide While Recording in the menu. Persisted; the app applies it to the pill."""
+        """Hide Pill During Meetings in the menu. Persisted; the app applies it to the pill."""
         self.cfg = config.update(**{"meeting.hide_indicator": enabled})
         log.info("hiding the meeting capsule %s", "on" if enabled else "off")
 
