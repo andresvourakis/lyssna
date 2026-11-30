@@ -161,9 +161,10 @@ security > Microphone: microphone access, and the one that
 lets desktop apps use the microphone. They are on unless
 someone turned them off.
 
-On Windows, meetings record only the microphone for now.
-Recording the computer's sound, so the transcript includes the
-other people in a call, is not built yet.
+On Windows, meetings record the microphone and the computer's
+sound, so the transcript includes the other people in a call.
+Windows asks no permission for this. It needs Windows 10
+version 2004 or later.
 
 To start Lyssna when you sign in to Windows, click its icon
 and turn on Settings > Start at Login.

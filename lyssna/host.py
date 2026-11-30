@@ -66,6 +66,7 @@ MIC_SETTINGS_URL = (
 # Where the user allows Lyssna to record the computer's sound ("System Audio Recording Only", in
 # Privacy & Security > Screen & System Audio Recording). Windows asks nothing for it.
 SYSAUDIO_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
+SYSAUDIO_NEEDS_PERMISSION = not IS_WINDOWS  # recording the computer's sound needs the user's yes (the Mac's System Audio Recording)
 KEYBOARD_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
 ACCESSIBILITY_SETTINGS_URL = None if IS_WINDOWS else "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 

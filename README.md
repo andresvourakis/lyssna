@@ -132,7 +132,7 @@ While it records, a small indicator beside the pill shows a red dot, the running
 
 **Meetings…** in the menu opens the Meetings window: your meetings by day, and each transcript with the speaker and time above every turn. Your microphone is "Me" and the others are "Speaker 1", "Speaker 2" and so on. Lyssna does not know their names; click a speaker to rename it everywhere in that meeting. **Copy transcript** copies it as text, and **Export…** saves it as Markdown or plain text.
 
-On the Mac, Lyssna records your microphone and the computer's sound, which needs macOS 14.2 or later and the System Audio Recording permission. On Windows it records only the microphone for now. On the Mac, when a call app such as Zoom, Teams or a browser uses the microphone, Lyssna asks if you want to record the call, and it stops a meeting it recorded during a call when the call ends; it reads only the app's name, never its sound, and you turn this off with **Settings > Ask to Record Calls**. **Settings > Hide While Recording** tucks the recording capsule into the screen edge until the pointer comes near it. The speaker labels are less accurate when many people talk over each other, and when you use speakers instead of headphones.
+Lyssna records your microphone and the computer's sound, and leaves its own read-aloud voice out. On the Mac that needs macOS 14.2 or later and the System Audio Recording permission. On Windows it needs Windows 10 version 2004 or later, and there is nothing to allow. When a call app such as Zoom, Teams or a browser uses the microphone, Lyssna asks if you want to record the call, and it stops a meeting it recorded during a call when the call ends; it reads only the app's name, never its sound, and you turn this off with **Settings > Ask to Record Calls**. **Settings > Hide While Recording** tucks the recording capsule into the screen edge until the pointer comes near it. The speaker labels are less accurate when many people talk over each other, and when you use speakers instead of headphones.
 
 ## Voices
 
@@ -182,7 +182,7 @@ A heavy reader (roughly five hours of listening a month) pays a few dollars a mo
 
 **Dictation types nothing.** On the Mac, check that Lyssna may use the microphone in System Settings > Privacy & Security > Microphone. On Windows, check that microphone access and desktop apps' access to the microphone are on in Settings > Privacy & security > Microphone. When no text field is in front, the text is left on the clipboard instead; press Command-V (Ctrl+V on Windows) to paste it.
 
-**The transcript only has my voice (Mac).** Lyssna cannot record the computer's sound. Turn on Lyssna under System Settings > Privacy & Security > Screen & System Audio Recording, in the System Audio Recording Only list, or use the computer sound row in **Setup…**. It needs macOS 14.2 or later. On Windows, meetings record only the microphone for now.
+**The transcript only has my voice (Mac).** Lyssna cannot record the computer's sound. Turn on Lyssna under System Settings > Privacy & Security > Screen & System Audio Recording, in the System Audio Recording Only list, or use the computer sound row in **Setup…**. It needs macOS 14.2 or later. On Windows, recording the computer's sound needs Windows 10 version 2004 or later.
 
 **Where is the log?** In the Lyssna menu, **Settings > Open Log**. The file is `~/Library/Logs/Lyssna/lyssna.log` on the Mac and `%LOCALAPPDATA%\Lyssna\Logs\lyssna.log` on Windows. Include the relevant lines when you [open an issue](https://github.com/andresvourakis/lyssna/issues).
 

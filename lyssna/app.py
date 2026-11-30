@@ -501,10 +501,11 @@ class LyssnaApp:
     def _ui_state(self, req: dict) -> dict:
         """Debug/introspection for the CLI and tests: where the floating panels are (Mac-style
         rects, as on the Mac), whether the dictation keys are attached, whether dictation's
-        system pieces load and whether the local cleanup model can run (the built app's smoke
-        test reads this). With "show": "setup" it
-        also opens the setup window, which is how a second launch brings this copy forward;
-        "shown" in the reply says it did (the legacy Mac app does not)."""
+        system pieces load, whether the local cleanup model can run, and the meeting's computer
+        sound and call watch (the built app's smoke test reads this; with "probe":
+        "computer_sound" it also records the computer's sound for half a second). With "show":
+        "setup" it also opens the setup window, which is how a second launch brings this copy
+        forward; "shown" in the reply says it did (the legacy Mac app does not)."""
         reply: dict = {"ok": True}
         if req.get("show") == "setup":
             on_main(self.show_setup)
@@ -518,7 +519,8 @@ class LyssnaApp:
         return {**reply, "selection_button": frame(self.selection_button), "mini_player": frame(self.mini_player),
                 "dock": self.mini_player.dock if self.mini_player else "",
                 "dictation": {"keys": self.ctl.push_to_talk is not None, "pieces": _dictation_pieces(),
-                              "cleanup_model": _cleanup_model()}}
+                              "cleanup_model": _cleanup_model()},
+                "meeting": _meeting_pieces(probe=req.get("probe") == "computer_sound")}
 
     # -- running and stopping ------------------------------------------------------------------
 
@@ -655,6 +657,42 @@ def _cleanup_model() -> dict:
         out["llama_cpp"] = f"imported {getattr(llama_cpp, '__version__', '?')}"
     except Exception as e:
         out["llama_cpp"] = f"missing: {type(e).__name__}: {e}"
+    return out
+
+
+PROBE_SECONDS = 0.5  # how long the smoke test's probe records the computer's sound
+
+
+def _meeting_pieces(probe: bool = False) -> dict:
+    """The meeting's computer sound and call watch in this app: the module that loaded, whether
+    it works on this computer, the permission's answer, and how many apps record from a
+    microphone now. With `probe` the computer's sound is also recorded for PROBE_SECONDS and
+    only counted; that proves a built app can run the capture. Never asked for on a Mac, where
+    recording would make macOS ask for the permission."""
+    out: dict = {}
+    modules = {}
+    for name in ("sysaudio", "calls"):
+        try:
+            modules[name] = host.require(name)
+            out[name] = modules[name].__name__
+        except Exception as e:
+            out[name] = f"missing: {type(e).__name__}: {e}"
+    sysaudio, calls = modules.get("sysaudio"), modules.get("calls")
+    if sysaudio is not None:
+        out.update(available=bool(sysaudio.AVAILABLE), status=sysaudio.status())
+    if calls is not None:
+        out.update(calls_available=bool(calls.AVAILABLE), callers=len(calls.current()))
+    if probe and sysaudio is not None and out.get("available"):
+        counted: list[int] = []
+        inp = sysaudio.EngineInput()
+        try:
+            rate = inp.open(lambda chunk, _rate: counted.append(len(chunk)), lambda: None)
+            threading.Event().wait(PROBE_SECONDS)
+            out["probe"] = f"{sum(counted)} samples at {rate:.0f} Hz in {PROBE_SECONDS} s"
+        except Exception as e:
+            out["probe"] = f"failed: {type(e).__name__}: {e}"
+        finally:
+            inp.close()
     return out
 
 

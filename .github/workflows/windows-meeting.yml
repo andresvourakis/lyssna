@@ -1,0 +1,105 @@
+name: Windows meeting
+
+# Proves the Windows half of meeting notes on GitHub's Windows machine (scripts/check_meeting_win.py):
+# a virtual sound card (VB-CABLE, through LABSN/sound-ci-helpers) is installed, a separate player
+# process plays a tone sequence and two sentences in the Windows voice through the default output,
+# and Lyssna's own computer-sound capture, the whole meeting recording and the real transcript
+# (Parakeet and the two speaker models, cached between runs) must find them. Kept apart from CI so
+# CI stays fast. The report, the summary and the meeting's two tracks are uploaded every time.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [win-meeting-sound]
+    paths:
+      - lyssna/meeting/**
+      - lyssna/win/**
+      - lyssna/dictation/models.py
+      - scripts/check_meeting_win.py
+      - .github/workflows/windows-meeting.yml
+
+jobs:
+  meeting:
+    # windows-2022 is Windows Server 2022, build 20348: the first build Microsoft documents
+    # process loopback for. windows-latest is the newest.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+
+      - name: Install a virtual sound card
+        uses: LABSN/sound-ci-helpers@9df0c7029878c4491796f328e463bb45a6e9979e
+
+      - name: Let desktop apps use the microphone
+        # The runner's privacy settings refuse the microphone (E_ACCESSDENIED); these are the two
+        # switches in Settings > Privacy & security > Microphone, for this account and the machine.
+        run: |
+          foreach ($root in 'HKCU:', 'HKLM:') {
+            $key = "$root\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+            New-Item -Path "$key\NonPackaged" -Force | Out-Null
+            Set-ItemProperty -Path $key -Name Value -Value Allow
+            Set-ItemProperty -Path "$key\NonPackaged" -Name Value -Value Allow
+          }
+          Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' -ErrorAction SilentlyContinue | Out-String | Write-Host
+
+      - name: The sound devices
+        run: |
+          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName | Out-String | Write-Host
+          Get-Service AudioSrv, AudioEndpointBuilder | Format-Table -AutoSize Status, Name | Out-String | Write-Host
+
+      - name: Restore the models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\lyssna-meeting\Local\Lyssna\dictation\models
+          key: windows-meeting-models-${{ hashFiles('lyssna/dictation/models.py') }}
+          restore-keys: windows-meeting-models-
+
+      - name: Record a meeting and make its transcript
+        timeout-minutes: 30
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'lyssna-meeting'
+          $players = Join-Path $env:RUNNER_TEMP 'lyssna-player'
+          # The player is started here, not by the check, so it is outside the check's process tree.
+          $python = (Resolve-Path .venv\Scripts\python.exe).Path
+          Start-Process -FilePath $python -ArgumentList 'scripts\check_meeting_win.py', '--player', $players `
+            -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'player.out') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'player.err')
+          uv run --no-sync python scripts/check_meeting_win.py --work $work --player-dir $players `
+            --report meeting-report.txt --summary meeting-summary.md
+          $code = $LASTEXITCODE
+          New-Item -ItemType File -Force (Join-Path $players 'quit') | Out-Null
+          New-Item -ItemType Directory -Force meeting-tracks | Out-Null
+          Get-ChildItem $work -Recurse -Include *.wav | Where-Object { $_.FullName -notmatch '\\Local\\' } |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path meeting-tracks ($_.Directory.Name + '-' + $_.Name)) }
+          Get-ChildItem $work\Local\Lyssna\meetings -Recurse -Filter *.wav -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path meeting-tracks ('store-' + $_.Name)) }
+          exit $code
+
+      - name: Job summary
+        if: always()
+        run: |
+          if (Test-Path meeting-summary.md) { Get-Content meeting-summary.md | Add-Content $env:GITHUB_STEP_SUMMARY }
+          else { "## Lyssna meeting check on Windows`n`nNo summary was written; see the log." | Add-Content $env:GITHUB_STEP_SUMMARY }
+          $err = Join-Path $env:RUNNER_TEMP 'player.err'
+          if ((Test-Path $err) -and (Get-Item $err).Length) { Write-Host "player stderr:"; Get-Content $err | Write-Host }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-meeting-report-${{ matrix.os }}
+          path: |
+            meeting-report.txt
+            meeting-summary.md
+            meeting-tracks/
+          if-no-files-found: warn

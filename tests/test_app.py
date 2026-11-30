@@ -309,6 +309,9 @@ def test_the_control_channel_gets_ui_and_quit(lyssna, monkeypatch):
     assert lyssna.server.started == 1 and lyssna.server.dispatch == lyssna.ctl.dispatch
     reply = lyssna.ctl.dispatch({"cmd": "ui"})
     assert reply["ok"] is True and reply["mini_player"] is None and reply["selection_button"] is None
+    meeting = reply["meeting"]  # the computer's sound and the call watch, never recorded unless probed
+    assert meeting["sysaudio"] == host.sysaudio.__name__ and "probe" not in meeting
+    assert meeting["calls_available"] is False and meeting["callers"] == 0  # conftest: no call watch here
     opened = []
     monkeypatch.setattr(lyssna, "show_setup", lambda: opened.append(True))
     lyssna.ctl.dispatch({"cmd": "ui", "show": "setup"})

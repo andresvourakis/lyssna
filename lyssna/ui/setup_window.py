@@ -10,9 +10,11 @@ and Meetings, behind a switch in the header:
               2  Engine       the speech models on this computer (download, progress, ready)
                               or the user's own OpenAI and Anthropic keys (Get a key, Save)
               3  Try it       the dictation keys (and the double tap, where it is on)
-    Meetings  1  Permission   the same microphone row as Dictate's and, where the computer's
-                              sound can be recorded (the Mac from 14.2), that permission; else a
-                              line that only the microphone is recorded
+    Meetings  1  Permission   the same microphone row as Dictate's and the computer's sound:
+                              its permission on the Mac, a done row on Windows, which asks no
+                              permission for it; where it cannot be recorded (a Mac before
+                              14.2, Windows before 10 version 2004), a line that only the
+                              microphone is recorded
               2  Engine       the models a transcript needs, always on this computer whatever
                               dictation uses: Parakeet (dictation's local speech model) and
                               the two speaker models (download, progress, ready)
@@ -29,6 +31,8 @@ Where the two systems differ, the window asks a capability in lyssna.host, never
     one warning row with Relaunch Lyssna sits above them instead.
   * host.HAS_GLOBE_KEY: Dictate's Permission step also checks the Globe key setting while
     dictation is on fn.
+  * host.SYSAUDIO_NEEDS_PERMISSION: Meetings' computer sound row asks for the permission (the
+    Mac); without it (Windows) the row says the computer's sound is recorded too, done.
   * host.DEVICE names the computer ("Mac", "PC"), and key caps take the system's own key
     names from host.hotkey_table ([⌃] [⌥] [S] on a Mac, [Ctrl] [Alt] [S] on a PC).
 
@@ -70,7 +74,9 @@ from .layout.setup import (
     CARD_X,
     COMPUTER_SOUND_ALLOWED,
     COMPUTER_SOUND_ASK,
+    COMPUTER_SOUND_NO_PERMISSION,
     COMPUTER_SOUND_OFF,
+    COMPUTER_SOUND_RECORDED,
     COMPUTER_SOUND_WHY,
     DICTATE,
     DICTATION_KEY_ENGINES,
@@ -1071,7 +1077,8 @@ class SetupWindow(LyssnaWindow):
         self.micon1 = StepIcon(1, c)
         self.mhead1 = Label("Permission", c, size=14, weight="semibold")
         # The computer's sound: only where it can be recorded (host.sysaudio says "unavailable"
-        # elsewhere); there a line says only the microphone is recorded.
+        # on a Mac before 14.2 and on Windows before 10 version 2004); there a line says only
+        # the microphone is recorded.
         self.sound_row = StatusRow("", c, done=False)
         self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
         self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
@@ -1374,8 +1381,10 @@ class SetupWindow(LyssnaWindow):
         ctl = self.ctl
         mic = self._refresh_microphone()
         sound = ctl.computer_sound_status()
+        asks = host.SYSAUDIO_NEEDS_PERMISSION
+        self.sound_why.set_text(COMPUTER_SOUND_WHY if asks else COMPUTER_SOUND_NO_PERMISSION)
         if sound == "granted":
-            self.sound_row.set(COMPUTER_SOUND_ALLOWED, True)
+            self.sound_row.set(COMPUTER_SOUND_ALLOWED if asks else COMPUTER_SOUND_RECORDED, True)
         elif sound == "denied":
             self.sound_row.set(COMPUTER_SOUND_OFF, False)
         elif sound != "unavailable":  # "undetermined": best effort, so worded as not allowed yet
@@ -2130,6 +2139,7 @@ def _preview(ctl: _FakeController, *, system: str = "pc", tab: str = LISTEN, eng
     with mock.patch.object(host, "DEVICE", "Mac" if mac else "PC"), \
             mock.patch.object(host, "MENU_PLACE", "the menu bar" if mac else "the Lyssna icon by the clock"), \
             mock.patch.object(host, "NEEDS_ACCESSIBILITY", mac), mock.patch.object(host, "HAS_GLOBE_KEY", mac), \
+            mock.patch.object(host, "SYSAUDIO_NEEDS_PERMISSION", mac), \
             mock.patch.object(kokoro.KokoroProvider, "can_run", classmethod(lambda cls: True)), \
             mock.patch.object(local, "can_run", classmethod(lambda cls: True)), \
             mock.patch.object(kokoro.DOWNLOAD, "error", error):
@@ -2209,6 +2219,6 @@ PREVIEWS = {
     "setup.pc.dictate-online": lambda: _preview(_FakeController(ready=True, models=True, online=True,
                                                                 dict_keys=("openai", "haiku")), dictation="openai",
                                                 dict_message=(0, "Saved. Dictation now uses OpenAI for transcription.", "good")),
-    # Meetings on a PC: only the microphone is recorded, no call detection
-    "setup.pc.meetings": lambda: _preview(_FakeController(ready=True, mic="undetermined"), tab=MEETINGS),
+    # Meetings on a PC: the computer's sound is recorded with nothing to allow
+    "setup.pc.meetings": lambda: _preview(_FakeController(ready=True, mic="undetermined", sound="granted"), tab=MEETINGS),
 }
