@@ -13,7 +13,9 @@ it would write the real Run key of this account. Dictation is on in the app, but
 records or sends keys: its check only asks the running app whether its pieces loaded. The local
 cleanup model is not downloaded and nothing is cleaned: its check asks the running app whether
 llama_cpp imports there (a DLL left out of the build shows up as an import error) and fails the
-run when it does not, unless --without-cleanup-model says this build leaves it out."""
+run when it does not, unless --without-cleanup-model says this build leaves it out. The meeting's
+check asks the running app to record the computer's sound for half a second, which it only
+counts, and whether its call watch loaded; nothing is kept and no meeting starts."""
 
 from __future__ import annotations
 
@@ -100,6 +102,22 @@ def cleanup_model_lines(ui_reply: dict | None, bundled: list[str]) -> tuple[bool
     return ok, lines
 
 
+def meeting_lines(ui_reply: dict | None) -> tuple[bool, list[str]]:
+    """Whether the app's computer sound and call watch loaded and work on this PC, and whether
+    its short recording of the computer's sound opened, from its `ui` reply (asked with the
+    probe), with one line per fact."""
+    m = (ui_reply or {}).get("meeting") or {}
+    lines = [f"computer's sound: {m.get('sysaudio', '(not reported)')}, available {m.get('available', '?')}, "
+             f"permission {m.get('status', '?')}",
+             f"probe: {m.get('probe', '(not run)')}",
+             f"call watch: {m.get('calls', '(not reported)')}, available {m.get('calls_available', '?')}, "
+             f"{m.get('callers', '?')} apps on a microphone now"]
+    ok = (m.get("sysaudio") == "lyssna.win.sysaudio" and m.get("available") is True and m.get("status") == "granted"
+          and str(m.get("probe", "")).split(" ")[0].isdigit() and m.get("calls") == "lyssna.win.calls"
+          and m.get("calls_available") is True)
+    return ok, lines
+
+
 def summary(checks: list[Check]) -> str:
     failed = [c for c in checks if c.failed()]
     if failed:
@@ -143,6 +161,14 @@ def self_check() -> int:
     assert not cleanup_model_lines({"dictation": {"cleanup_model": {**cleanup, "can_run": False}}}, [])[0]
     ok, lines = cleanup_model_lines(None, [])
     assert not ok and lines[0] == "route (host.LOCAL_CLEANUP): (not reported)" and lines[3].endswith("(none)")
+    good = {"sysaudio": "lyssna.win.sysaudio", "available": True, "status": "granted",
+            "probe": "24000 samples at 48000 Hz in 0.5 s", "calls": "lyssna.win.calls", "calls_available": True, "callers": 0}
+    ok, lines = meeting_lines({"meeting": good})
+    assert ok and lines[1] == "probe: 24000 samples at 48000 Hz in 0.5 s"
+    assert not meeting_lines({"meeting": {**good, "probe": "failed: RecorderError: x"}})[0]
+    assert not meeting_lines({"meeting": {**good, "available": False}})[0]
+    assert meeting_lines(None) == (False, ["computer's sound: (not reported), available ?, permission ?",
+                                           "probe: (not run)", "call watch: (not reported), available ?, ? apps on a microphone now"])
     a = Check(1, "a", True, "PASS")
     b = Check(2, "b", False, "INFO")
     assert summary([a, b]).startswith("SMOKE PASSED")
@@ -383,8 +409,17 @@ class Smoke:
         else:
             self.done(c, "FAIL" if self.cleanup_model else "SKIP", "skipped because the app is not running")
 
-        # 7. reading a sentence
-        c = self.check(7, "lyssna-cli.exe reads a sentence through the app (screenshot 02-reading.png)", False)
+        # 7. the meeting's computer sound and call watch, asked of the running app with a short
+        # recording of the computer's sound
+        c = self.check(7, "the built app loaded the computer's sound and the call watch, and the computer's sound opens", True)
+        if app_up:
+            ok, lines = meeting_lines(self.ipc({"cmd": "ui", "probe": "computer_sound"}, timeout=15.0))
+            self.done(c, "PASS" if ok else "FAIL", *lines)
+        else:
+            self.done(c, "FAIL", "skipped because the app is not running")
+
+        # 8. reading a sentence
+        c = self.check(8, "lyssna-cli.exe reads a sentence through the app (screenshot 02-reading.png)", False)
         if app_up:
             code, out, err = self.cli(READ_TEXT)
             details = [f"speak: exit {code} {out.strip()} {err.strip()[-400:]}".rstrip()]
@@ -415,8 +450,8 @@ class Smoke:
         else:
             self.done(c, "SKIP", "the app is not running")
 
-        # 8. pause and stop
-        c = self.check(8, "lyssna-cli.exe pause and stop are answered", True)
+        # 9. pause and stop
+        c = self.check(9, "lyssna-cli.exe pause and stop are answered", True)
         if app_up:
             results = []
             for cmd in ("pause", "stop"):
@@ -427,8 +462,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 9. a second copy
-        c = self.check(9, "a second Lyssna.exe exits by itself within 10 s with code 0", True)
+        # 10. a second copy
+        c = self.check(10, "a second Lyssna.exe exits by itself within 10 s with code 0", True)
         if app_up:
             second = subprocess.Popen([str(self.app_exe)], env=self.env, cwd=str(self.dist))
             try:
@@ -445,8 +480,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 10. quit
-        c = self.check(10, "lyssna-cli.exe quit ends the app within 10 s, the pipe marker is gone", True)
+        # 11. quit
+        c = self.check(11, "lyssna-cli.exe quit ends the app within 10 s, the pipe marker is gone", True)
         if app_up:
             code, out, err = self.cli("quit")
             details = [f"quit: exit {code}: {out.strip() or err.strip()}"]
@@ -465,8 +500,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 11. standalone reading
-        c = self.check(11, "lyssna-cli.exe reads by itself with no app running", False)
+        # 12. standalone reading
+        c = self.check(12, "lyssna-cli.exe reads by itself with no app running", False)
         if self.first is not None and self.first.poll() is None:
             self.done(c, "SKIP", "the first copy is still running, so the reading would go to it")
         else:
@@ -476,8 +511,8 @@ class Smoke:
             ended = "did not end within 60 s" if code is None else f"exit {code} after {took:.1f} s"
             self.done(c, "INFO", ended, f"stdout: {out.strip()[-400:]}", f"stderr: {err.strip()[-1200:]}")
 
-        # 12. start at login
-        c = self.check(12, "start at login round trip", False)
+        # 13. start at login
+        c = self.check(13, "start at login round trip", False)
         self.done(c, "SKIP", "not run: it would write the real Run key of this account")
 
     def _cleanup(self) -> None:
