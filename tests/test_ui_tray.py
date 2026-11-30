@@ -151,7 +151,7 @@ def test_top_level_menu_when_idle(tray):
         f"Transcription: On this {d} (Parakeet)",
         cleanup, f"Speech stays on this {d}", "---",
         MEETING_HEADER, "Start Meeting", "Meetings…", "---",
-        "Theme", "Settings", "Setup…", "About Lyssna", "---",
+        "Theme: Classic", "Settings", "Setup…", "About Lyssna", "---",
         "Quit Lyssna",
     ]
 
@@ -321,7 +321,7 @@ def test_whats_new_row_shows_while_a_note_waits_and_goes_once_opened(tray):
     tray._tick()
     title = whatsnew.menu_title(lyssna.__version__)
     r = rows(tray.menu)
-    assert r[r.index(title) + 1] == "Theme"
+    assert r[r.index(title) + 1] == "Theme: Classic"
     tray.item_whats_new.trigger()
     assert opened == [True] and title not in rows(tray.menu)
     assert whatsnew.read_seen() == lyssna.__version__
@@ -336,7 +336,7 @@ def test_usage_line_shows_only_with_a_cost(tray):
     usage.record("cartesia", 2000, 50.0)
     tray._apply_visibility()
     r = rows(tray.menu)
-    assert r[r.index("Meetings…") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Theme"]
+    assert r[r.index("Meetings…") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Theme: Classic"]
 
 
 def test_separators_never_double_up_lead_or_trail(tray, monkeypatch):

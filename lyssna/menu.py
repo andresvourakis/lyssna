@@ -158,6 +158,11 @@ def download_line(what: str, fraction: float) -> str:
     return f"Getting the speech model ready, {int(fraction * 100)}%"
 
 
+def theme_title(name: str) -> str:
+    """The Theme submenu's title, naming the theme drawn now: "Theme: Orange"."""
+    return f"{THEME_TITLE}: {THEME_TITLES.get(name, name.title())}"
+
+
 def provider_title(label: str, ready: bool, hint: str) -> str:
     """A Voice Provider entry: its name, plus what is missing when it cannot read yet."""
     return label if ready else f"{label} · {hint}"

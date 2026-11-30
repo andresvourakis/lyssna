@@ -32,7 +32,7 @@ import logging
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox, QSystemTrayIcon, QVBoxLayout, QWidget
 
@@ -69,12 +69,14 @@ from ..menu import (
     privacy_symbol,
     provider_title,
     separators_shown,
+    theme_title,
     visibility,
 )
 from ..player import SPEEDS, Status
 from ..providers import REGISTRY, allowed
 from . import icons, theme
 from .layout.setup import DICTATION_KEY_ENGINES
+from .layout.tokens import THEMES
 from .mainthread import on_main
 from .mark import MarkView
 
@@ -89,6 +91,7 @@ TITLE_MAX = 60  # characters of a message beside the icon, as the legacy app
 NOW_PLAYING_MAX = 80  # characters of the sentence in the now-playing line; the Mac caps a message at the same
 MENU_ICON = 16.0      # the privacy, warning and heart icons' image in the menu; the symbol inside is host.statusbar.MENU_SYMBOL_POINTS
 SWATCH = 10.0         # the colour dot in front of each theme in the Theme submenu, inside a MENU_ICON square
+CLASSIC_HALVES = ((0xF4, 0xEF, 0xE6), (0x0F, 0x0F, 0x11))  # Classic's dot: cream and ink, the same in both modes
 CREDITS_PT = 11       # the About panel's credits, as show_about in lyssna/legacy/app.py sets them
 
 
@@ -296,6 +299,7 @@ class Tray:
         self._privacy_symbols: dict[str, str] = {}  # "reading" / "dictation": the symbol shown now
         self._icons: dict[QAction, str] = {}  # menu items with an icon, re-tinted when the scheme flips
         self._swatches: dict[QAction, str] = {}  # the theme rows' colour dots, redrawn when the colours change
+        self._swatch_check = ""  # the theme whose dot carries the check now (check_in_swatch)
         self._shown_speed = None
 
         self.menu = QMenu()
@@ -479,9 +483,13 @@ class Tray:
         self._set_icon(self.item_support, support.SYMBOL)
 
     def _build_theme(self, m: QMenu) -> None:
-        """Theme: one row per theme, each with its colour dot and a check on the current one."""
+        """Theme: one row per theme, each with its colour dot and a check on the current one. Where
+        the menu shows a check beside an item's image (the Mac's native menu) the rows are
+        checkable; where Qt draws the menu (Windows) a checked row with an image gets a framed
+        image and no check, so the rows are plain and the current one's dot carries the check."""
         self.theme_menu = t = self._submenu(m, THEME_TITLE)
-        self.theme_items = {name: self._action(t, title, lambda n=name: self._set_theme(n), checkable=True)
+        checkable = not self.check_in_swatch()
+        self.theme_items = {name: self._action(t, title, lambda n=name: self._set_theme(n), checkable=checkable)
                             for name, title in THEME_TITLES.items()}
         for name, item in self.theme_items.items():
             self._set_swatch(item, name)
@@ -535,10 +543,10 @@ class Tray:
         action.setIcon(icon)
 
     def _set_swatch(self, action: QAction, name: str) -> None:
-        """A dot of the theme `name`'s accent in front of its row, as it draws in this mode (classic's
-        is its ink or cream), with a hairline ring so a pale dot still has an edge. In colour, so
-        never a mask. Where the menu shows no check beside an icon (check_in_swatch), the current
-        theme's dot carries the check itself."""
+        """A dot of the theme `name`'s accent in front of its row, as it draws in this mode, with a
+        hairline ring so a pale dot still has an edge; Classic's is split into its cream and ink,
+        the same in both modes. In colour, so never a mask. Where the menu shows no check beside an
+        image (check_in_swatch), the current theme's dot carries the check itself."""
         self._swatches[action] = name
         dpr = 2.0
         pm = QPixmap(round(MENU_ICON * dpr), round(MENU_ICON * dpr))
@@ -546,13 +554,29 @@ class Tray:
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        c = MENU_ICON / 2
-        p.setPen(QPen(theme.content(0.25), 0.5))
-        p.setBrush(theme.rgba(theme.accent_rgb(theme.is_dark(), name)))
-        p.drawEllipse(QPointF(c, c), SWATCH / 2, SWATCH / 2)
-        if action.isChecked() and self.check_in_swatch():
-            glyph = theme.rgba(theme.on_accent_rgb(theme.is_dark(), name))
-            icons.draw_icon(p, "checkmark", icons.icon_rect(c, c, SWATCH * 0.6), glyph, "bold")
+        c, r = MENU_ICON / 2, SWATCH / 2
+        dot = QRectF(c - r, c - r, SWATCH, SWATCH)
+        if THEMES[name][1] is None:  # no accent: the two colours of the classic look, split on the diagonal
+            cream, ink = (theme.rgba(rgb) for rgb in CLASSIC_HALVES)
+            p.setPen(Qt.PenStyle.NoPen)
+            for colour, start in ((cream, 45 * 16), (ink, 225 * 16)):
+                p.setBrush(colour)
+                p.drawPie(dot, start, 180 * 16)
+            ring, glyph = QColor.fromRgbF(0.5, 0.5, 0.5, 0.6), QColor(*CLASSIC_HALVES[1])
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.rgba(theme.accent_rgb(theme.is_dark(), name)))
+            p.drawEllipse(dot)
+            ring, glyph = theme.content(0.25), theme.rgba(theme.on_accent_rgb(theme.is_dark(), name))
+        p.setPen(QPen(ring, 0.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(dot)
+        if self.check_in_swatch() and name == theme.theme_name():
+            mark = icons.icon_rect(c, c, SWATCH * 0.6)
+            if THEMES[name][1] is None:  # an ink check edged in cream, so it reads on both halves
+                for dx, dy in ((-0.6, 0), (0.6, 0), (0, -0.6), (0, 0.6)):
+                    icons.draw_icon(p, "checkmark", mark.translated(dx, dy), QColor(*CLASSIC_HALVES[0]), "bold")
+            icons.draw_icon(p, "checkmark", mark, glyph, "bold")
         p.end()
         action.setIcon(QIcon(pm))
 
@@ -856,11 +880,15 @@ class Tray:
             item.setVisible(self.ctl.has_stored_key(name))
 
     def _refresh_theme(self) -> None:
-        """The check on the theme drawn now."""
+        """The check on the theme drawn now, and its name in the submenu's title."""
+        current = theme.theme_name()
+        self.theme_menu.setTitle(theme_title(current))
         for name, item in self.theme_items.items():
-            checked = name == theme.theme_name()
-            if item.isChecked() != checked:
-                item.setChecked(checked)
+            if item.isCheckable():
+                item.setChecked(name == current)
+        if self.check_in_swatch() and self._swatch_check != current:
+            self._swatch_check = current
+            for item, name in list(self._swatches.items()):
                 self._set_swatch(item, name)  # the dot carries the check where the menu shows none
 
     def _apply_visibility(self) -> None:
@@ -1112,6 +1140,50 @@ class _StatusStrip(QWidget):
         p.end()
 
 
+def _native_mac_rows():
+    """A style for a preview menu drawn the Mac's way: the Mac's native menu shows a checked row's
+    check in its own column with the row's image beside it ("✓ ● Orange"), where Qt's own drawing
+    would frame the image instead. Rows without an image are drawn as Qt draws them."""
+    from PySide6.QtWidgets import QProxyStyle, QStyle, QStyleOptionMenuItem
+
+    class NativeMacRows(QProxyStyle):
+        IMAGE_GAP = 6.0  # between the image and the title
+
+        def sizeFromContents(self, kind, option, size, widget=None):
+            out = super().sizeFromContents(kind, option, size, widget)
+            if kind == QStyle.ContentsType.CT_MenuItem and isinstance(option, QStyleOptionMenuItem) \
+                    and not option.icon.isNull():
+                out.setWidth(out.width() + round(MENU_ICON + self.IMAGE_GAP))
+            return out
+
+        def drawControl(self, element, option, painter, widget=None):
+            if element != QStyle.ControlElement.CE_MenuItem or not isinstance(option, QStyleOptionMenuItem) \
+                    or option.icon.isNull():
+                return super().drawControl(element, option, painter, widget)
+            bare = QStyleOptionMenuItem(option)
+            bare.icon, bare.text = QIcon(), ""
+            bare.checkType = QStyleOptionMenuItem.CheckType.NotCheckable  # no box: the Mac draws a bare check
+            super().drawControl(element, bare, painter, widget)  # the row's background
+            r = option.rect
+            column = max(option.maxIconWidth, 20)
+            x = r.x() + 5 + column  # where Qt starts a title (the check column's end)
+            selected = option.state & QStyle.StateFlag.State_Selected
+            role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
+            ink = option.palette.color(role)
+            if option.checked:
+                icons.draw_icon(painter, "checkmark", icons.icon_rect(r.x() + 2 + column / 2, r.center().y(), 11.0),
+                                ink, "semibold")
+            pm = option.icon.pixmap(round(MENU_ICON))
+            painter.drawPixmap(round(x), round(r.y() + (r.height() - MENU_ICON) / 2), pm)
+            painter.setPen(ink)
+            painter.setFont(option.font)
+            text_x = x + MENU_ICON + self.IMAGE_GAP
+            painter.drawText(QRectF(text_x, r.y(), r.right() - text_x, r.height()),
+                             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), option.text)
+
+    return NativeMacRows()
+
+
 def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", **state) -> QWidget:
     """The menu (and one open submenu) side by side on a stage, drawn by Qt (the Mac's is drawn
     natively, so its rows only approximate it), under a strip showing what the icon shows. `style`
@@ -1137,6 +1209,11 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
     if state.get("support"):  # hidden until the website has an address; shown here to review the heart
         tray.item_support.setVisible(True)
         tidy_separators(tray.menu)
+    if style == "mac":  # the Theme rows as the native menu draws them (each style kept with the stage)
+        stage_styles = [_native_mac_rows()]
+        tray.theme_menu.setStyle(stage_styles[0])
+    else:
+        stage_styles = []
     menus = [tray.menu, *{"provider": [tray.provider_menu], "settings": [tray.settings_menu],
                           "keys": [tray.settings_menu, tray.key_menu], "speed": [tray.speed_menu],
                           "voice": [tray.voice_menu], "transcription": [tray.transcription_menu],
@@ -1167,6 +1244,7 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
     stage.resize(max(x + 4, 260), h)
     status.setGeometry(0, 0, stage.width(), _StatusStrip.HEIGHT)
     stage._tray = tray  # keeps the menus' owner alive as long as the preview
+    stage._styles = stage_styles
     return stage
 
 

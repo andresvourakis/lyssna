@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from lyssna import config
-from lyssna.menu import THEME_TITLE, THEME_TITLES
+from lyssna.menu import THEME_TITLE, THEME_TITLES, theme_title
 from lyssna.ui.layout.tokens import (
     ACCENTS,
     BASES,
@@ -149,6 +149,7 @@ def test_the_menu_titles_follow_the_themes():
     assert list(THEME_TITLES) == list(THEMES)
     assert THEME_TITLE == "Theme"
     assert all(t == t.title() for t in THEME_TITLES.values())
+    assert theme_title("orange") == "Theme: Orange" and theme_title("classic") == "Theme: Classic"
 
 
 # -- the menu ----------------------------------------------------------------------------------
@@ -162,19 +163,29 @@ def _tray(style: str):
 
 
 @pytest.mark.parametrize("style", ["mac", "windows"])
-def test_the_theme_submenu_lists_the_themes_with_dots_and_checks_the_current(qapp, style):
+def test_the_theme_submenu_lists_the_themes_with_dots_and_marks_the_current(qapp, style):
     from lyssna.ui import theme
 
     stage, tray, label_of = _tray(style)
     rows = [label_of(a) for a in tray.theme_menu.actions()]
     assert rows == list(THEME_TITLES.values())
     titles = [label_of(a) for a in tray.menu.actions()]
-    assert titles.index("Theme") == titles.index("Settings") - 1  # beside the other preferences
-    assert all(not a.icon().isNull() and a.isCheckable() for a in tray.theme_menu.actions())
-    assert [a.isChecked() for a in tray.theme_menu.actions()] == [n == theme.theme_name() for n in THEMES]
+    assert titles.index("Theme: Classic") == titles.index("Settings") - 1  # beside the other preferences
+    assert all(not a.icon().isNull() for a in tray.theme_menu.actions())
+    # The Mac's native menu shows a check beside a row's image: checkable rows. Where Qt draws the
+    # menu a checked row's image would be framed instead: plain rows, the dot carries the check.
+    assert all(a.isCheckable() == (style == "mac") for a in tray.theme_menu.actions())
+    if style == "mac":
+        assert [a.isChecked() for a in tray.theme_menu.actions()] == [n == "classic" for n in THEMES]
+    before = {n: a.icon().pixmap(32).toImage() for n, a in tray.theme_items.items()}
     tray.theme_items["green"].trigger()
     assert theme.theme_name() == "green"
-    assert [a.isChecked() for a in tray.theme_menu.actions()] == [n == "green" for n in THEMES]
+    assert tray.theme_menu.title() == "Theme: Green"  # the row names the theme, live
+    after = {n: a.icon().pixmap(32).toImage() for n, a in tray.theme_items.items()}
+    if style == "mac":
+        assert [a.isChecked() for a in tray.theme_menu.actions()] == [n == "green" for n in THEMES]
+    else:  # the check moved from Classic's dot to Green's
+        assert before["green"] != after["green"] and before["classic"] != after["classic"]
     stage.deleteLater()
 
 
@@ -194,6 +205,23 @@ def test_where_the_menu_shows_no_check_beside_an_icon_the_dot_carries_it(qapp):
     assert plain == other  # an unchecked dot is the same everywhere
     for stage, _t in stages.values():
         stage.deleteLater()
+
+
+def test_classics_dot_is_cream_and_ink_in_both_modes(scheme):
+    from lyssna.ui.tray import CLASSIC_HALVES
+
+    assert CLASSIC_HALVES == ((0xF4, 0xEF, 0xE6), (0x0F, 0x0F, 0x11))
+    shots = []
+    for mode in ("light", "dark"):
+        scheme(mode)
+        stage, tray, _label = _tray("mac")
+        img = tray.theme_items["classic"].icon().pixmap(32).toImage()
+        found = {_rgb(QColor(img.pixel(x, y))) for x in range(img.width()) for y in range(img.height())
+                 if QColor(img.pixel(x, y)).alpha() == 255}
+        assert CLASSIC_HALVES[0] in found and CLASSIC_HALVES[1] in found
+        shots.append(img)
+        stage.deleteLater()
+    assert shots[0] == shots[1]
 
 
 # -- live switching ----------------------------------------------------------------------------
