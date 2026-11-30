@@ -6,7 +6,8 @@
    online, plus about a second per 100 words: see cleanup_budget); past the budget the pipeline
    stops waiting;
 4. the guard checks the cleaned text against what the cleaner was given; if it passes it is
-   used, otherwise (or with no cleaner, no output, or a timeout) the rules-only text is;
+   used, otherwise (or with no cleaner, no output, or a timeout) the rules-only text is; a
+   spoken list left as sentences is then laid out as lines (rules.format_lists);
 5. the vocabulary corrects the result once more (a model may change a term's casing), and the
    terms it contains are counted.
 
@@ -192,6 +193,7 @@ class DictationPipeline:
                     final, source = cleaned.strip(), "model"
                 else:
                     final, source = rules.light_clean(text), f"rules:{verdict.reason}"
+            final = rules.format_lists(final)
         final = vocab.correct(final)
         vocab.used(final)
         return result(final, raw, source)

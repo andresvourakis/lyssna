@@ -267,3 +267,42 @@ def test_warm_up_starts_both_engines_and_never_raises():
     pipeline(T("x"), C("x")).warm_up()
     assert calls == ["t", "c"]
     pipeline(FakeTranscriber(off_device=True), cfg=LOCAL_ONLY).warm_up()  # refused, but quietly
+
+
+# -- spoken lists ----------------------------------------------------------------------------------
+
+SPOKEN_LIST = "Number 1, buy milk. Number 2, call the bank. Number 3, book the flights."
+LIST_LINES = "1. Buy milk.\n2. Call the bank.\n3. Book the flights."
+
+
+def test_model_list_with_spoken_number_markers_is_typed():
+    # The owner's report: S1-mini made this list, the guard rejected it as "numbers", and the
+    # paragraph was typed instead.
+    result = pipeline(FakeTranscriber(SPOKEN_LIST), FakeCleaner(LIST_LINES)).run(speech())
+    assert (result.text, result.source) == (LIST_LINES, "model")
+
+
+def test_spoken_list_the_model_left_as_sentences_is_laid_out():
+    raw = "Two things. Point one, the invoice. Point two, the contract."
+    result = pipeline(FakeTranscriber(raw), FakeCleaner(raw)).run(speech())
+    assert (result.text, result.source) == ("Two things:\n1. The invoice.\n2. The contract.", "model")
+
+
+def test_spoken_list_the_model_lost_comes_from_the_rules():
+    raw = "Bullet, buy milk. Bullet, call the bank."
+    result = pipeline(FakeTranscriber(raw), FakeCleaner("Buy milk. Call the bank.")).run(speech())
+    assert (result.text, result.source) == ("- Buy milk.\n- Call the bank.", "rules:list_lost")
+
+
+def test_spoken_list_without_the_model_is_still_a_list():
+    c = FakeCleaner(LIST_LINES, delay=0.5)
+    c.budget_s = 0.05
+    result = pipeline(FakeTranscriber(SPOKEN_LIST), c).run(speech())
+    assert (result.text, result.source) == (LIST_LINES, "rules:timeout")
+    result = pipeline(FakeTranscriber(SPOKEN_LIST), FakeCleaner(None)).run(speech())
+    assert (result.text, result.source) == (LIST_LINES, "rules:no_output")
+
+
+def test_cleanup_off_leaves_a_spoken_list_as_said():
+    result = pipeline(FakeTranscriber(SPOKEN_LIST), FakeCleaner(LIST_LINES), cleanup=False).run(speech())
+    assert (result.text, result.source) == (SPOKEN_LIST, "rules:none")

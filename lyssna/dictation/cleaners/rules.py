@@ -4,7 +4,9 @@
 rejects a model's output, or the model misses its time budget. It only makes changes that are
 safe without understanding the text: it removes filler sounds, collapses accidental word
 repeats, and fixes sentence capitalization and the final period. It never paraphrases, so it
-can never change a fact. The user's spellings are applied separately, by
+can never change a fact. `format_lists` lays out a spoken list ("number one, ... number two,
+...") as "1. " lines; the pipeline applies it whenever cleanup is on, to the model's text as
+well, since the small model leaves some spoken lists as sentences. The user's spellings are applied separately, by
 `lyssna.dictation.vocabulary`, to whichever text is pasted.
 
 Standard library only."""
@@ -13,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["FILLER_SOUNDS", "NUMBER_WORDS", "edit_distance", "light_clean"]
+__all__ = ["FILLER_SOUNDS", "NUMBER_WORDS", "edit_distance", "format_lists", "light_clean"]
 
 # Stand-alone filler sounds. Words such as "like", "you know" and "I mean" are deliberately
 # absent: without a model it is not possible to tell when they carry meaning.
@@ -153,6 +155,120 @@ def edit_distance(a: str, b: str) -> int:
             current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
         previous = current
     return previous[-1]
+
+
+# -- spoken lists ---------------------------------------------------------------------------
+
+_LIST_NUMBERS = {w: i + 1 for i, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve".split())}
+_LIST_ORDINALS = {w: i + 1 for i, w in enumerate(
+    "first second third fourth fifth sixth seventh eighth ninth tenth".split())}
+_NUMBER = r"\d{1,2}|" + "|".join(_LIST_NUMBERS)
+# A spoken list marker, then the punctuation that must follow it ("Number 2, ", "First: ",
+# "1. "). Without that punctuation "number one priority" or "first in the race" is not a marker.
+_LIST_ITEM_RE = re.compile(
+    r"\b(?:(?P<named>number|point)\s+(?P<n>" + _NUMBER + r")"
+    r"|(?P<ord>" + "|".join(_LIST_ORDINALS) + r")(?:ly)?"
+    r"|(?P<bullet>bullet)(?:\s+point)?"
+    r"|(?P<bare>" + _NUMBER + r"))"
+    r"(?:\s*[,:;]|\.|\s+-)\s+",
+    re.IGNORECASE,
+)
+# What may stand between one item and the next marker: a sentence end, or a comma, "and" or
+# "then" ("the email sequence, and third, the pricing table").
+_ITEM_JOIN_RE = re.compile(r"(?:[,;]?\s*\b(?:and\s+then|and|then)|[,;])\s*$", re.IGNORECASE)
+_ITEM_END_RE = re.compile(r"[.!?](?=\s|$)")
+# A list already laid out: a list marker at the start of a line after the first.
+_LAID_OUT_RE = re.compile(r"\n[ \t]*(?:\d+[.)]|[-*•])[ \t]")
+
+
+def _marker(match: re.Match[str]) -> tuple[str, int | None]:
+    """The marker's kind and its number (None for a bullet)."""
+    if match.group("named"):
+        kind, word = match.group("named").lower(), match.group("n").lower()
+    elif match.group("ord"):
+        return "ordinal", _LIST_ORDINALS[match.group("ord").lower()]
+    elif match.group("bullet"):
+        return "bullet", None
+    else:
+        kind, word = "bare", match.group("bare").lower()
+    return kind, int(word) if word.isdigit() else _LIST_NUMBERS[word]
+
+
+def _context(text: str, start: int) -> tuple[str, int]:
+    """Where a marker at `start` stands: "start" (the text's start or after a sentence end),
+    "join" (after a comma, "and" or "then"), or "inside"; and where the text before it ends."""
+    before = text[:start].rstrip()
+    if not before or before[-1] in ".!?:":
+        return "start", len(before)
+    join = _ITEM_JOIN_RE.search(before)
+    if join:
+        return "join", join.start()
+    return "inside", len(before)
+
+
+def _list_runs(text: str) -> list[list[tuple[re.Match[str], int]]]:
+    """Runs of at least two markers of one kind counting up from one (bullets need no count),
+    each with where the text before it ends. A bare number ("One, ", "2. ") counts only at a
+    sentence start; the others may also follow a comma, "and" or "then"."""
+    runs, current, kind, last = [], [], None, None
+    for match in _LIST_ITEM_RE.finditer(text):
+        where, cut = _context(text, match.start())
+        k, n = _marker(match)
+        allowed = where == "start" or (where == "join" and k != "bare")
+        follows = current and k == kind and (n is None or n == last + 1) and allowed
+        if follows and text[current[-1][0].end() : cut].strip(" ,;"):
+            current.append((match, cut))
+            last = n
+            continue
+        if len(current) >= 2:
+            runs.append(current)
+        current, kind, last = ([(match, cut)], k, n) if allowed and n in (None, 1) else ([], None, None)
+    if len(current) >= 2:
+        runs.append(current)
+    return runs
+
+
+def _item(text: str) -> str:
+    text = text.strip().rstrip(",;").strip()
+    if not _TERMINAL_RE.search(text):
+        text += "."
+    return text[0].upper() + text[1:]
+
+
+def format_lists(text: str) -> str:
+    """Turn a spoken list into lines: "We need three things. Number one, the slides. Number
+    two, the budget." becomes "We need three things:\\n1. The slides.\\n2. The budget." Only
+    a run of at least two markers counting up from one ("number one", "first", "point one",
+    "one", "1.") or of "bullet" markers, each followed by punctuation, is a list; ordered runs
+    get "1. " lines and bullets "- " lines. The spoken markers are dropped and every other word
+    stays; the text before the list stays above it, and the text after the last item's
+    sentence stays below it. A text that is already laid out as a list, or has no such run,
+    is returned unchanged."""
+    if _LAID_OUT_RE.search(text):
+        return text
+    runs = _list_runs(text)
+    if not runs:
+        return text
+    out, position = [], 0
+    for run in runs:
+        last_start = run[-1][0].end()
+        end = _ITEM_END_RE.search(text, last_start)
+        if run[0][1] < position or not text[last_start : end.end() if end else len(text)].strip(" ,;.!?"):
+            continue  # starts inside the list before it, or its last item is empty
+        lead = text[position : run[0][1]].strip().rstrip(",;").strip()
+        if lead:
+            out.append(lead[:-1] + ":" if lead.endswith(".") else lead if lead[-1] in "!?:" else lead + ":")
+        ends = [cut for _, cut in run[1:]]
+        ends.append(end.end() if end else len(text))
+        bullet = run[0][0].group("bullet") is not None
+        for number, ((match, _), stop) in enumerate(zip(run, ends, strict=True), start=1):
+            out.append(f"{'-' if bullet else f'{number}.'} {_item(text[match.end() : stop])}")
+        position = ends[-1]
+    rest = text[position:].strip()
+    if rest:
+        out.append(rest)
+    return "\n".join(out)
 
 
 def _fix_capitalization_and_end(text: str) -> str:
