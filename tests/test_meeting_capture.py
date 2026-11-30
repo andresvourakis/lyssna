@@ -14,6 +14,8 @@ from lyssna.meeting import capture as capture_mod
 from lyssna.meeting.capture import CaptureError, MeetingCapture, loud
 from lyssna.meeting.wavfile import HEADER_BYTES, WavReader, WavWriter, repair
 
+POSIX_MODES = os.name == "posix"
+
 
 class Clock:
     def __init__(self):
@@ -79,7 +81,8 @@ def test_the_writer_makes_an_owner_only_wav_that_reads_back(tmp_path):
     w.write(samples[:6000])
     w.write(samples[6000:])
     w.close()
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if POSIX_MODES:
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     r = WavReader(path)
     assert r.length == 16000 and r.seconds == 1.0
     assert np.allclose(r.read(0, 16000), samples, atol=1e-4)
@@ -157,11 +160,13 @@ def test_both_tracks_are_resampled_and_written_as_they_arrive(made, tmp_path):
     assert cap.tracks() == {"me": True, "others": True}
     cap.stop()
     folder = tmp_path / "m"
-    assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
+    if POSIX_MODES:
+        assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
     for name in ("me.wav", "others.wav"):
         r = WavReader(folder / name)
         assert abs(r.length - 32000) <= 64
-        assert stat.S_IMODE(os.stat(folder / name).st_mode) == 0o600
+        if POSIX_MODES:
+            assert stat.S_IMODE(os.stat(folder / name).st_mode) == 0o600
     assert mic.closed == 1 and sound.closed == 1
     assert cap.stop() == cap.seconds()  # a second stop is harmless
 

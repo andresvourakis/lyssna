@@ -5,7 +5,7 @@ crash recovery, the stamp a window polls, and the text, Markdown and "for AI" ex
 import json
 import os
 import stat
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,7 @@ import pytest
 from lyssna.meeting import capture, process, session, store
 from lyssna.meeting.store import DONE, FAILED, PROCESSING, RECORDING, MeetingStore
 
-TZ = timezone(timedelta(hours=1))
+POSIX_MODES = os.name == "posix"
 TURNS = [
     {"speaker": "s1", "start": 2.0, "end": 9.5, "text": "Shall we start with the budget?"},
     {"speaker": "me", "start": 10.0, "end": 12.0, "text": "Yes, I have the numbers."},
@@ -24,7 +24,8 @@ TURNS = [
 
 class Clock:
     def __init__(self):
-        self.t = datetime(2026, 11, 28, 15, 30, tzinfo=TZ)
+        # 15:30 in this machine's own zone, as the app's clock gives it: the exports show the local time
+        self.t = datetime(2026, 11, 28, 15, 30).astimezone()
 
     def __call__(self):
         return self.t
@@ -44,9 +45,10 @@ def test_a_new_meeting_has_an_owner_only_folder_and_a_default_title(meetings, tm
     m = meetings.create()
     assert m.title == "Meeting, 28 Nov 15:30" and m.status == RECORDING
     folder = tmp_path / "meetings" / m.id
-    assert stat.S_IMODE(os.stat(tmp_path / "meetings").st_mode) == 0o700
-    assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
-    assert stat.S_IMODE(os.stat(folder / "meeting.json").st_mode) == 0o600
+    if POSIX_MODES:
+        assert stat.S_IMODE(os.stat(tmp_path / "meetings").st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(folder / "meeting.json").st_mode) == 0o600
     data = json.loads((folder / "meeting.json").read_text())
     assert {"id", "title", "started_at", "seconds", "status", "speakers", "turns", "error"} <= set(data)
     assert meetings.create("  Weekly sync ").title == "Weekly sync"
