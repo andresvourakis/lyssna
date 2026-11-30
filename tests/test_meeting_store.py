@@ -1,6 +1,6 @@
 """The meetings store on a temp folder: one owner-only folder and meeting.json per meeting,
 listing, search, renaming meetings and speakers, delete, a broken file, unfinished meetings for
-crash recovery, the stamp a window polls, and the text, Markdown and "for AI" exports."""
+crash recovery, the stamp a window polls, and the text and Markdown exports."""
 
 import json
 import os
@@ -205,16 +205,6 @@ def test_markdown_export_bolds_the_names_and_escapes_markup(meetings):
     assert "**Me** (0:00)\n\nUse the \\[draft\\] \\#2.\n" in md
 
 
-def test_for_ai_is_a_plain_request_then_the_transcript(meetings):
-    m = meetings.create()
-    meetings.finish(m.id, TURNS)
-    text = meetings.for_ai(m.id)
-    request, transcript = text.split("\n\n", 1)
-    assert "summary" in request and "decisions" in request and "action points" in request
-    assert transcript == meetings.export_text(m.id)
-    assert meetings.for_ai("missing") == ""
-
-
 def test_lengths_and_clock_times():
     assert store.clock(0) == "0:00" and store.clock(65.9) == "1:05" and store.clock(3725) == "1:02:05"
     assert store.length(45) == "45 s" and store.length(2052) == "34 min"
@@ -223,7 +213,7 @@ def test_lengths_and_clock_times():
 
 
 def test_no_user_facing_text_uses_an_em_dash_or_an_exclamation_mark():
-    texts = [store.BROKEN, store.AI_REQUEST, process.NO_SPEECH_MODEL, process.NO_SPEAKER_MODELS, process.UNREADABLE,
+    texts = [store.BROKEN, process.NO_SPEECH_MODEL, process.NO_SPEAKER_MODELS, process.UNREADABLE,
              process.NOTHING, process.FAILED, session.SILENT, session.LIMIT, session.MIC_LOST, session.SOUND_LOST,
              session.NOBODY, session.CANCELLED, session.FAILED, session.NO_AUDIO, session.START_FAILED,
              store.default_title(datetime(2026, 1, 2, 9, 5))]

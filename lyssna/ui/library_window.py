@@ -788,6 +788,17 @@ def _preview_row_menu() -> QWidget:
     return _Composite(w, menu, at)
 
 
+def _preview_meeting_more_menu() -> QWidget:
+    """The chosen meeting's "…" menu, open under its button."""
+    w = _meetings()
+    m = w.meetings
+    menu = m._more_menu()
+    menu.ensurePolished()
+    menu.adjustSize()
+    at = m.more_button.mapTo(w, QPoint(0, m.more_button.height() + 4))
+    return _Composite(w, menu, at)
+
+
 def _preview_row_rename() -> QWidget:
     w = _meetings()
     w.meetings.rename_in_list(w.meetings.rows()[1].meeting_id)
@@ -870,6 +881,7 @@ PREVIEWS = {
     "meetings.end": _preview_scrolled,
     "meetings.hover": _preview_meetings_hover,
     "meetings.row-menu": _preview_row_menu,
+    "meetings.more-menu": _preview_meeting_more_menu,
     "meetings.row-rename": _preview_row_rename,
     "meetings.empty": lambda: _meetings(meetings=False),
     "meetings.writing": lambda: _meetings(writing=True),

@@ -339,28 +339,24 @@ def test_names_are_links_to_their_speaker(make, store, clock):
 # -- copy, export, delete ------------------------------------------------------------------
 
 
-def test_copy_transcript_and_copy_for_ai(make, store, clock, no_side_effects):
+def test_copy_transcript(make, store, clock, no_side_effects):
     mid = add(store, clock, "Budget")
     w = make()
     w.copy_button.click()
     assert no_side_effects == [store.export_text(mid)]
-    assert w.copy_button.text() == L.COPIED
-    w.ai_button.click()
-    assert no_side_effects[-1] == store.for_ai(mid)
-    assert no_side_effects[-1].startswith("Below is the transcript")
-    assert w.ai_button.text() == L.COPIED and w.ai_button.symbol == "checkmark"
+    assert w.copy_button.text() == L.COPIED and w.copy_button.symbol == "checkmark"
 
 
-def test_one_main_action_and_two_quiet_ones(make, store, clock):
+def test_one_main_action_and_a_quiet_one_and_no_copy_for_ai(make, store, clock):
     add(store, clock, "Budget")
     w = make()
-    assert (w.copy_button.look, w.ai_button.look, w.export_button.look) == ("pill", "quiet", "quiet")
-    assert (w.copy_button.symbol, w.ai_button.symbol, w.export_button.symbol) == ("doc.on.doc", "doc.on.doc",
-                                                                                  "square.and.arrow.up")
-    widths = [b.width() for b in (w.copy_button, w.ai_button, w.export_button)]
+    assert not hasattr(w, "ai_button") and not hasattr(L, "COPY_AI") and not hasattr(store, "for_ai")
+    assert (w.copy_button.look, w.export_button.look) == ("pill", "quiet")
+    assert (w.copy_button.symbol, w.export_button.symbol) == ("doc.on.doc", "square.and.arrow.up")
+    assert w.export_button.x() > w.copy_button.x() + w.copy_button.width()  # Export right of the pill, apart
+    widths = [b.width() for b in (w.copy_button, w.export_button)]
     w.copy_button.click()
-    w.ai_button.click()
-    assert [b.width() for b in (w.copy_button, w.ai_button, w.export_button)] == widths  # nothing moves
+    assert [b.width() for b in (w.copy_button, w.export_button)] == widths  # nothing moves
 
 
 def test_the_header_shares_the_columns_left_edge(make, store, clock):
@@ -466,7 +462,7 @@ def test_delete_asks_first_then_selects_the_next(make, store, clock):
     asked = []
     w._confirm = lambda message, info, ok, then: asked.append((message, info, ok, then))
     rows = w._more_rows()
-    assert [r[0] for r in rows if r] == [L.MENU_RENAME, L.MENU_COPY, L.MENU_COPY_AI, L.MENU_EXPORT, L.DELETE]
+    assert [r[0] for r in rows if r] == [L.MENU_RENAME, L.MENU_COPY, L.MENU_EXPORT, L.DELETE]
     rows[-1][2](b)
     assert asked[0][:3] == ("Delete this meeting?", "The transcript is removed from this computer.", "Delete")
     assert store.get(b) is not None  # nothing yet
@@ -653,18 +649,16 @@ def test_the_row_menu_acts_on_the_clicked_row_and_selects_it(make, store, clock,
     assert w.selected_id() == b and popped == [QPoint(10, 20)]
     acts = w._menu.actions()
     # Title Case, in groups as Notes' note menu; Delete alone at the end, without an ellipsis.
-    assert [x.text() for x in acts] == [L.MENU_RENAME, "", "Copy Transcript", "Copy for AI", "Export…", "",
+    assert [x.text() for x in acts] == [L.MENU_RENAME, "", "Copy Transcript", "Export…", "",
                                         "Show in Folder", "", "Delete"]
-    assert [x.isSeparator() for x in acts] == [False, True, False, False, False, True, False, True, False]
+    assert [x.isSeparator() for x in acts] == [False, True, False, False, True, False, True, False]
     assert all(x.isEnabled() for x in acts)
     acts[2].trigger()
     assert no_side_effects == [store.export_text(b)]
-    acts[3].trigger()
-    assert no_side_effects[-1] == store.for_ai(b)
-    acts[6].trigger()
+    acts[5].trigger()
     assert opened == [b]
     asked = asks(w)
-    acts[8].trigger()
+    acts[7].trigger()
     assert asked[0][:3] == (L.DELETE_ASK, L.DELETE_INFO, L.DELETE_OK)
     asked[0][3]()
     assert store.get(b) is None and w.selected_id() == a  # the next one down
@@ -690,7 +684,7 @@ def test_the_native_row_menu_gets_a_separator_and_the_rows_actions(make, store, 
     w = make()
     w.row_menu(a, QPoint(0, 0))
     assert shown[0] == [(L.MENU_RENAME, False, True, "pencil"), None,
-                        (L.MENU_COPY, False, True, "doc.on.doc"), (L.MENU_COPY_AI, False, True, "doc.on.doc"),
+                        (L.MENU_COPY, False, True, "doc.on.doc"),
                         (L.MENU_EXPORT, False, True, "square.and.arrow.up"), None,
                         (L.DELETE, False, True, "trash")]
     assert w.selected_id() == a and w._renaming == a
@@ -705,8 +699,8 @@ def test_a_meeting_being_written_or_recorded_cannot_be_deleted_from_the_list(mak
     for mid in (proc, rec):
         meeting = store.get(mid)
         rows = [r for r in w._row_menu_rows(meeting) if r is not None]
-        assert [(t, e) for t, _s, _a, e in rows] == [(L.MENU_RENAME, True), (L.MENU_COPY, False), (L.MENU_COPY_AI, False),
-                                                     (L.MENU_EXPORT, False), (L.OPEN_FOLDER, False), (L.DELETE, False)]
+        assert [(t, e) for t, _s, _a, e in rows] == [(L.MENU_RENAME, True), (L.MENU_COPY, False), (L.MENU_EXPORT, False),
+                                                     (L.OPEN_FOLDER, False), (L.DELETE, False)]
         w.select(mid, focus_list=True)
         key(w, Qt.Key.Key_Delete)
         w.delete_from_list(mid)
@@ -883,7 +877,7 @@ def test_a_meeting_nobody_was_heard_in_has_no_action_row_and_a_centred_line(make
     add(store, clock, "Quick", turns=[], seconds=6)
     w = make()
     assert w.state.texts() == [L.NOBODY_LINE]
-    assert all(b.isHidden() for b in (w.copy_button, w.ai_button, w.export_button))
+    assert all(b.isHidden() for b in (w.copy_button, w.export_button))
     block, _lines = w.state._block()
     assert w.state._top(block) == round((w.state.height() - block) / 2)
 

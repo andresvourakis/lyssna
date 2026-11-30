@@ -162,7 +162,6 @@ WINDOW_TITLE = "Lyssna Meetings"
 HEADLINE = "Meetings"
 SEARCH = "Search"
 COPY = "Copy transcript"
-COPY_AI = "Copy for AI"
 EXPORT = "Export…"
 COPIED = "Copied"
 NOT_SAVED = "Could not save"
@@ -171,7 +170,6 @@ MORE = "More"
 # Delete has no ellipsis, as in Notes, though it still asks first.
 MENU_RENAME = "Rename"
 MENU_COPY = "Copy Transcript"
-MENU_COPY_AI = COPY_AI
 MENU_EXPORT = EXPORT
 OPEN_FOLDER = "Show in Folder"
 DELETE = "Delete"

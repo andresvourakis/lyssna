@@ -5,7 +5,7 @@ above and below it.
 
     Today                 |  Product sync                                  (serif, click to rename)
       Product sync        |  28 Nov 2026, 15:30 · 34 min · 4 speakers
-      15:30 · 34 min      |  ( ⧉ Copy transcript )  ⧉ Copy for AI  ⇪ Export…        …
+      15:30 · 34 min      |  ( ⧉ Copy transcript )  ⇪ Export…                      …
       Design review       |  ---------------------------------------------------------------
       11:00 · 52 min      |  ● Maya  0:04
     Yesterday             |  | Shall we start with the onboarding numbers?
@@ -17,7 +17,7 @@ happening to it: recording, being written, failed), filtered by the window's sea
 titles, speakers and transcripts. As in Notes, a row is only a row (no buttons on it): its
 right-click menu renames, copies, exports or deletes it, and with the list focused Delete (or Backspace) asks
 to delete the chosen meeting and Return renames it in place. Right, the chosen meeting: its
-title (click to rename in place), when it was and how long, the copy, copy-for-AI and export
+title (click to rename in place), when it was and how long, the copy and export
 actions with Delete in the "…" menu, and the transcript. Each turn is a small line with the
 speaker's coloured dot, name and time, the text under it beside a thin rule in the speaker's
 colour. A name is a link: clicking it opens a field in its place that renames the speaker
@@ -903,10 +903,9 @@ class MeetingsSection(Section):
                                        font=theme.serif_font(L.MEETING_TITLE_SIZE))
         self.title_box.hide()
         self.meta = Label("", self, size=L.META_SIZE, color=theme.content_dim)
-        # One main action in a pill; the other two quiet, so the row reads in order of use.
+        # The main action in a pill, Export quiet beside it, so the row reads in order of use.
         self.copy_button = ActionButton(L.COPY, "doc.on.doc", self, look="pill", clicked=self.copy_transcript,
                                         widths_for=(L.COPIED,))
-        self.ai_button = ActionButton(L.COPY_AI, "doc.on.doc", self, clicked=self.copy_for_ai, widths_for=(L.COPIED,))
         self.export_button = ActionButton(L.EXPORT, "square.and.arrow.up", self, clicked=self.export,
                                           widths_for=(L.NOT_SAVED,))
         self.more_button = RowIcon("ellipsis", L.MORE_ICON, L.MORE, lambda: self.more_menu(self.more_button), self)
@@ -1036,7 +1035,7 @@ class MeetingsSection(Section):
         done = has and m.status == DONE
         for view in (self.title_view, self.meta, self.rule):
             view.setVisible(has)
-        for view in (self.copy_button, self.ai_button, self.export_button):
+        for view in (self.copy_button, self.export_button):
             view.setVisible(done and bool(m.turns))
         self.more_button.setVisible(has and m.status in (DONE, FAILED))
         self.transcript.setVisible(done and bool(m.turns))
@@ -1155,7 +1154,7 @@ class MeetingsSection(Section):
         place(self.meta, cx - ink_left(self.meta.font(), self.meta.value()), y)  # its ink on the column's edge
         y += mh + L.META_TO_ACTIONS
         x = cx  # the main action's outline on the column's edge
-        for b in (self.copy_button, self.ai_button, self.export_button):
+        for b in (self.copy_button, self.export_button):
             b.move(round(x), round(y))
             x += b.width() + (L.ACTION_GAP if b.look != "quiet" else 0.0)
         if self.copy_button.isHidden():
@@ -1428,13 +1427,6 @@ class MeetingsSection(Section):
         copy_to_clipboard(self._store().export_text(m.id))
         self._flash(self.copy_button, L.COPIED, L.COPY)
 
-    def copy_for_ai(self) -> None:
-        m = self._meeting
-        if m is None or m.status != DONE or not m.turns:
-            return
-        copy_to_clipboard(self._store().for_ai(m.id))
-        self._flash(self.ai_button, L.COPIED, L.COPY_AI)
-
     def export(self) -> None:
         """Save the transcript where the user says: Markdown for a .md name, plain text otherwise."""
         m = self._meeting
@@ -1463,7 +1455,6 @@ class MeetingsSection(Section):
         has_text = meeting.status == DONE and bool(meeting.turns)
         rows: list = [(L.MENU_RENAME, "pencil", rename, True), None,
                       (L.MENU_COPY, "doc.on.doc", self._copy_from_list, has_text),
-                      (L.MENU_COPY_AI, "doc.on.doc", self._copy_ai_from_list, has_text),
                       (L.MENU_EXPORT, "square.and.arrow.up", self._export_from_list, has_text)]
         if self.on_open_folder is not None:
             rows += [None, (L.OPEN_FOLDER, "folder", self.on_open_folder, deletable(meeting))]
@@ -1503,10 +1494,6 @@ class MeetingsSection(Section):
     def _copy_from_list(self, meeting_id: str) -> None:
         self.select(meeting_id)
         self.copy_transcript()
-
-    def _copy_ai_from_list(self, meeting_id: str) -> None:
-        self.select(meeting_id)
-        self.copy_for_ai()
 
     def _export_from_list(self, meeting_id: str) -> None:
         self.select(meeting_id)

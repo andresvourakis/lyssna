@@ -36,9 +36,6 @@ FILE = "meeting.json"
 AUDIO = ("me.wav", "others.wav", "mixed.wav")
 ME = "me"
 BROKEN = "The meeting's details could not be read."
-AI_REQUEST = ("Below is the transcript of a meeting. Please write a short summary of it, then list the "
-              "decisions that were made, then list the action points, with who will do each one if the "
-              "transcript says so.")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # ids become folder names: nothing that can leave the folder
 
 
@@ -416,11 +413,6 @@ class MeetingStore:
     def export_markdown(self, meeting_id: str) -> str:
         meeting = self.get(meeting_id)
         return to_markdown(meeting) if meeting is not None else ""
-
-    def for_ai(self, meeting_id: str) -> str:
-        """A short request for a summary, decisions and action points, then the transcript."""
-        meeting = self.get(meeting_id)
-        return f"{AI_REQUEST}\n\n{to_text(meeting)}" if meeting is not None else ""
 
 
 def _heading(meeting: Meeting) -> str:
