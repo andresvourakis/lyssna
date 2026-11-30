@@ -18,7 +18,9 @@ Lyssna does three things on your Mac or Windows PC. Select text in any app, pres
 
 - **A voice that sounds human.** Not the robotic system voice.
 - **Dictation that cleans up.** Filler words and false starts go, punctuation goes in, and it learns the names you correct.
-- **Meeting notes.** Record a call and get the transcript with each speaker's turns, ready to copy or export.
+- **Meeting notes.** Record a call and get the transcript with each speaker's turns, ready to copy or export. Lyssna records on your computer, so no bot joins the call.
+- **One window.** Your dictations, meetings and dictionary are in one place.
+- **Themes.** Orange, Pink, Green or Yellow, or Classic for the original look.
 - **Free, and it runs on your computer.** No account, no API key, and your text and voice never leave the computer.
 - **Works in any app.** Browsers, mail, PDFs, Slack, the terminal. If you can select it, Lyssna can read it. If you can type in it, Lyssna can dictate into it.
 - **Open source.** GPL-3.0. Read the code, build it yourself, change it.
