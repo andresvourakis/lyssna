@@ -95,6 +95,7 @@ class LyssnaApp:
     fakes."""
 
     def __init__(self, instance=None, *, events=None, capture=None, control_server=None):
+        from .ui import theme
         from .ui.mini_player import MiniPlayer
         from .ui.selection_button import SelectionButton
         from .ui.toast import Tip, Toast
@@ -112,6 +113,7 @@ class LyssnaApp:
         log.info("Lyssna %s starting (Qt interface on %s)", __version__, host.DEVICE)
 
         self.ctl = Controller()
+        theme.set_theme(self.ctl.theme())  # the colours, before anything is drawn
         self.tray = Tray(self.ctl)
         self.tray.on_quit = self.shutdown
         ui_cfg = self.ctl.cfg.get("ui", {})

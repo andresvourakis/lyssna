@@ -52,6 +52,7 @@ class FakeMacStatusbar:
     QUIT_SHORTCUT = mac_statusbar.QUIT_SHORTCUT
     CLICK_OPENS_MENU = mac_statusbar.CLICK_OPENS_MENU
     MENU_SYMBOL_POINTS = mac_statusbar.MENU_SYMBOL_POINTS
+    CHECK_BESIDE_ICON = mac_statusbar.CHECK_BESIDE_ICON
     shortcut_text = staticmethod(mac_statusbar.shortcut_text)
     style_header = staticmethod(mac_statusbar.style_header)
 
@@ -150,7 +151,7 @@ def test_top_level_menu_when_idle(tray):
         f"Transcription: On this {d} (Parakeet)",
         cleanup, f"Speech stays on this {d}", "---",
         MEETING_HEADER, "Start Meeting", "Meetings…", "---",
-        "Settings", "Setup…", "About Lyssna", "---",
+        "Theme", "Settings", "Setup…", "About Lyssna", "---",
         "Quit Lyssna",
     ]
 
@@ -320,7 +321,7 @@ def test_whats_new_row_shows_while_a_note_waits_and_goes_once_opened(tray):
     tray._tick()
     title = whatsnew.menu_title(lyssna.__version__)
     r = rows(tray.menu)
-    assert r[r.index(title) + 1] == "Settings"
+    assert r[r.index(title) + 1] == "Theme"
     tray.item_whats_new.trigger()
     assert opened == [True] and title not in rows(tray.menu)
     assert whatsnew.read_seen() == lyssna.__version__
@@ -335,7 +336,7 @@ def test_usage_line_shows_only_with_a_cost(tray):
     usage.record("cartesia", 2000, 50.0)
     tray._apply_visibility()
     r = rows(tray.menu)
-    assert r[r.index("Meetings…") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Settings"]
+    assert r[r.index("Meetings…") + 1:][:3] == ["---", "This month: 2k characters, about $0.10", "Theme"]
 
 
 def test_separators_never_double_up_lead_or_trail(tray, monkeypatch):

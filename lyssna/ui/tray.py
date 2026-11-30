@@ -32,8 +32,8 @@ import logging
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPalette
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox, QSystemTrayIcon, QVBoxLayout, QWidget
 
 from .. import __version__, config, host, support, whatsnew
@@ -50,6 +50,8 @@ from ..menu import (
     MEETINGS_TITLE,
     ONLINE_HEADER,
     REPO_URL,
+    THEME_TITLE,
+    THEME_TITLES,
     MenuState,
     cleanup_title,
     dictation_title,
@@ -86,6 +88,7 @@ WARNING_MARK = "⚠︎"  # beside the icon while the permission is missing
 TITLE_MAX = 60  # characters of a message beside the icon, as the legacy app
 NOW_PLAYING_MAX = 80  # characters of the sentence in the now-playing line; the Mac caps a message at the same
 MENU_ICON = 16.0      # the privacy, warning and heart icons' image in the menu; the symbol inside is host.statusbar.MENU_SYMBOL_POINTS
+SWATCH = 10.0         # the colour dot in front of each theme in the Theme submenu, inside a MENU_ICON square
 CREDITS_PT = 11       # the About panel's credits, as show_about in lyssna/legacy/app.py sets them
 
 
@@ -259,7 +262,7 @@ class Tray:
           where speech goes
         Meeting (a section header)
           Start Meeting / Stop Meeting, [Writing the transcript, 40%], Meetings...
-        [What's New in 0.3.0...], [usage this month], Settings >, Setup..., About Lyssna,
+        [What's New in 0.3.0...], [usage this month], Theme >, Settings >, Setup..., About Lyssna,
         [Support Lyssna]
         Quit Lyssna (⌘Q on the Mac)
 
@@ -270,6 +273,7 @@ class Tray:
     key_text: Callable[[str], str] = staticmethod(lambda spec: host.statusbar.shortcut_text(spec))
     style_header: Callable[[QAction, QMenu], None] = staticmethod(lambda a, menu: host.statusbar.style_header(a, menu))
     shortcut_free_text: Callable[[], bool] = staticmethod(lambda: bool(host.MENU_SHORTCUT_FREE_TEXT))
+    check_in_swatch: Callable[[], bool] = staticmethod(lambda: not host.statusbar.CHECK_BESIDE_ICON)
 
     def __init__(self, ctl):
         self.ctl = ctl
@@ -291,6 +295,7 @@ class Tray:
         self._engine_groups: list[tuple[QAction, list[QAction]]] = []  # header, its rows
         self._privacy_symbols: dict[str, str] = {}  # "reading" / "dictation": the symbol shown now
         self._icons: dict[QAction, str] = {}  # menu items with an icon, re-tinted when the scheme flips
+        self._swatches: dict[QAction, str] = {}  # the theme rows' colour dots, redrawn when the colours change
         self._shown_speed = None
 
         self.menu = QMenu()
@@ -466,11 +471,20 @@ class Tray:
         # link once the website has an address. Neither ever opens on its own.
         self.item_whats_new = self._action(m, whatsnew.menu_title(__version__), self._open_whats_new)
         self.item_usage = self._action(m, "No usage this month")
+        self._build_theme(m)
         self._build_settings(m)
         self.item_setup = self._action(m, "Setup…", lambda: self.on_setup(None))
         self.item_about = self._action(m, "About Lyssna", show_about)
         self.item_support = self._action(m, support.MENU_TITLE, lambda: support.open_support("menu"))
         self._set_icon(self.item_support, support.SYMBOL)
+
+    def _build_theme(self, m: QMenu) -> None:
+        """Theme: one row per theme, each with its colour dot and a check on the current one."""
+        self.theme_menu = t = self._submenu(m, THEME_TITLE)
+        self.theme_items = {name: self._action(t, title, lambda n=name: self._set_theme(n), checkable=True)
+                            for name, title in THEME_TITLES.items()}
+        for name, item in self.theme_items.items():
+            self._set_swatch(item, name)
 
     def _build_settings(self, m: QMenu) -> None:
         self.settings_menu = s = self._submenu(m, "Settings")
@@ -520,9 +534,34 @@ class Tray:
         icon.setIsMask(True)
         action.setIcon(icon)
 
+    def _set_swatch(self, action: QAction, name: str) -> None:
+        """A dot of the theme `name`'s accent in front of its row, as it draws in this mode (classic's
+        is its ink or cream), with a hairline ring so a pale dot still has an edge. In colour, so
+        never a mask. Where the menu shows no check beside an icon (check_in_swatch), the current
+        theme's dot carries the check itself."""
+        self._swatches[action] = name
+        dpr = 2.0
+        pm = QPixmap(round(MENU_ICON * dpr), round(MENU_ICON * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        c = MENU_ICON / 2
+        p.setPen(QPen(theme.content(0.25), 0.5))
+        p.setBrush(theme.rgba(theme.accent_rgb(theme.is_dark(), name)))
+        p.drawEllipse(QPointF(c, c), SWATCH / 2, SWATCH / 2)
+        if action.isChecked() and self.check_in_swatch():
+            glyph = theme.rgba(theme.on_accent_rgb(theme.is_dark(), name))
+            icons.draw_icon(p, "checkmark", icons.icon_rect(c, c, SWATCH * 0.6), glyph, "bold")
+        p.end()
+        action.setIcon(QIcon(pm))
+
     def _scheme_changed(self) -> None:
         for action, symbol in list(self._icons.items()):
             self._set_icon(action, symbol)
+        for action, name in list(self._swatches.items()):
+            self._set_swatch(action, name)
+        self._refresh_theme()
         self._update_icon(force=True)
 
     def _update_icon(self, force: bool = False) -> None:
@@ -573,6 +612,13 @@ class Tray:
         self.ctl.set_wave(not self.ctl.wave_enabled)
         self.on_wave(self.ctl.wave_enabled)
         self._refresh_checks()
+
+    def _set_theme(self, name: str) -> None:
+        """Save the theme and draw the interface in it: everything repaints at once."""
+        drawn = self.ctl.set_theme(name)
+        if drawn:
+            theme.set_theme(drawn)
+        self._refresh_theme()
 
     def _toggle_detect_calls(self) -> None:
         self.ctl.set_detect_calls(not self.ctl.detect_calls_enabled)
@@ -713,6 +759,7 @@ class Tray:
         self._refresh_engine_headers()
         self._refresh_voices()
         self._refresh_settings()
+        self._refresh_theme()
         self._apply_visibility()
 
     def _refresh_speed(self) -> None:
@@ -807,6 +854,14 @@ class Tray:
         self.item_local.setEnabled(not managed)  # greyed out, as the Mac's item without a callback
         for name, item in self.remove_items.items():
             item.setVisible(self.ctl.has_stored_key(name))
+
+    def _refresh_theme(self) -> None:
+        """The check on the theme drawn now."""
+        for name, item in self.theme_items.items():
+            checked = name == theme.theme_name()
+            if item.isChecked() != checked:
+                item.setChecked(checked)
+                self._set_swatch(item, name)  # the dot carries the check where the menu shows none
 
     def _apply_visibility(self) -> None:
         """Show or hide the optional rows (cheap: runs on every tick), then fix the separators."""
@@ -979,6 +1034,12 @@ class _PreviewController:
         cls = REGISTRY.get(self.cfg["provider"])
         return (cls.default_voice or "") if cls else ""
 
+    def set_theme(self, name: str) -> str:
+        """What the real controller returns, with nothing written (the demo switches live)."""
+        from .layout.tokens import resolve_theme
+
+        return resolve_theme(name)
+
     def __getattr__(self, name):  # every action: does nothing in a preview
         if name.startswith(("set_", "speak_", "toggle_", "dictation_", "remove_", "notify", "toast", "stop", "next", "prev",
                             "faster", "slower", "paste_", "meeting_")):
@@ -1063,6 +1124,7 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
         key_text = staticmethod(_preview_keys(style))
         style_header = staticmethod(win_statusbar.style_header)  # the native Mac header is a dim bold row too
         shortcut_free_text = staticmethod(lambda: style == "windows")
+        check_in_swatch = staticmethod(lambda: style == "windows")
 
     tray = PreviewTray(_PreviewController(**state))
     tray.timer.stop()
@@ -1078,7 +1140,7 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
     menus = [tray.menu, *{"provider": [tray.provider_menu], "settings": [tray.settings_menu],
                           "keys": [tray.settings_menu, tray.key_menu], "speed": [tray.speed_menu],
                           "voice": [tray.voice_menu], "transcription": [tray.transcription_menu],
-                          "cleanup": [tray.cleanup_menu]}.get(open_menu, [])]
+                          "cleanup": [tray.cleanup_menu], "theme": [tray.theme_menu]}.get(open_menu, [])]
     stage = QWidget()
     if style == "mac":
         status = _StatusStrip(tray.title or "(the icon alone)", True, stage)
@@ -1158,6 +1220,8 @@ PREVIEWS = {
     "tray.menu.cleanup": lambda: _preview_tray("cleanup"),
     "tray.menu.settings": lambda: _preview_tray("settings", keys=("cartesia",), usage="This month: 2k characters, about $0.10"),
     "tray.menu.keys": lambda: _preview_tray("keys", keys=("cartesia",)),
+    "tray.menu.theme": lambda: _preview_tray("theme"),
+    "tray.menu.theme.windows": lambda: _preview_tray("theme", style="windows"),
     "tray.menu.managed": lambda: _preview_tray("settings", managed=True),
     "tray.menu.warning.mac": lambda: _preview_tray(style="mac", warning=True, whats_new=True, support=True),
     "tray.menu.warning.windows": lambda: _preview_tray(style="windows", warning=True, whats_new=True, support=True),

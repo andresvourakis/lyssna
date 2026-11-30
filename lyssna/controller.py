@@ -37,6 +37,7 @@ from .menu import dictation_privacy
 from .player import Reader, Status
 from .providers import REGISTRY, allowed, effective_provider, get_provider, kokoro, local_fallback
 from .providers.base import error_summary
+from .ui.layout.tokens import resolve_theme  # pure numbers and names, no Qt
 
 log = logging.getLogger("lyssna.controller")
 
@@ -539,6 +540,17 @@ class Controller:
         self.wave_enabled = enabled
         self.cfg = config.update(**{"ui.wave": enabled})
         log.info("idle pill wave %s", "on" if enabled else "off")
+
+    def theme(self) -> str:
+        """The theme the config asks for (ui.layout.tokens.THEMES), an unknown one read as orange."""
+        return resolve_theme(self.cfg.get("ui", {}).get("theme"))
+
+    def set_theme(self, name: str) -> str:
+        """Choose the theme (Theme in the menu). Persisted; returns the theme to draw, which the
+        app applies to the interface at once."""
+        self.cfg = config.update(**{"ui.theme": resolve_theme(name)})
+        log.info("theme %s", self.theme())
+        return self.theme()
 
     def player_layout(self) -> dict:
         """Where the mini player was last left: dock ("left"/"right"/"bottom"/"") and position
