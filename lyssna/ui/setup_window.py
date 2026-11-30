@@ -11,9 +11,10 @@ and Meetings, behind a switch in the header:
                               or the user's own OpenAI and Anthropic keys (Get a key, Save)
               3  Try it       the dictation keys (and the double tap, where it is on)
     Meetings  1  Permission   the same microphone row as Dictate's and the computer's sound:
-                              its permission on the Mac (from 14.2; before that, a line that
-                              only the microphone is recorded), a done row on Windows, which
-                              asks no permission for it
+                              its permission on the Mac, a done row on Windows, which asks no
+                              permission for it; where it cannot be recorded (a Mac before
+                              14.2, Windows before 10 version 2004), a line that only the
+                              microphone is recorded
               2  Engine       the models a transcript needs, always on this computer whatever
                               dictation uses: Parakeet (dictation's local speech model) and
                               the two speaker models (download, progress, ready)
@@ -92,6 +93,7 @@ from .layout.setup import (
     MARK_H,
     MEETINGS,
     MIC_ONLY_MAC,
+    MIC_ONLY_PC,
     PILL_H,
     PILL_PAD,
     POLL,
@@ -1074,13 +1076,14 @@ class SetupWindow(LyssnaWindow):
         self.micon1 = StepIcon(1, c)
         self.mhead1 = Label("Permission", c, size=14, weight="semibold")
         # The computer's sound: only where it can be recorded (host.sysaudio says "unavailable"
-        # on a Mac before 14.2); there a line says only the microphone is recorded.
+        # on a Mac before 14.2 and on Windows before 10 version 2004); there a line says only
+        # the microphone is recorded.
         self.sound_row = StatusRow("", c, done=False)
         self.sound_allow = _pill("Allow", c, self.on_allow_computer_sound)
         self.sound_settings = _pill("Open Settings", c, self.on_open_computer_sound_settings, min_w=False)
         self._sound_asked = False  # Allow was clicked: the answer can't always be read back, so offer Settings next
         self.sound_why = Label(COMPUTER_SOUND_WHY, c, size=12, color=theme.content_dim, wrap=True)
-        self.mic_only = Label(MIC_ONLY_MAC, c, size=12,
+        self.mic_only = Label(MIC_ONLY_MAC if self.device == "Mac" else MIC_ONLY_PC, c, size=12,
                               color=theme.content_dim, wrap=True)
         self.msep1 = Hairline(c)
 

@@ -1293,6 +1293,20 @@ def test_meetings_on_a_pc_record_the_computer_sound_with_nothing_to_allow(make, 
     assert not w.micon1.done and w.tab_meetings.status == "2 steps left"
 
 
+def test_meetings_on_an_older_windows_record_only_the_microphone(make, ctl):
+    from lyssna.ui.layout.setup import MIC_ONLY_PC
+    from lyssna.ui.setup_window import MEETINGS
+
+    ctl.sound = "unavailable"  # Windows before 10 version 2004
+    w = make("pc")
+    w._select_tab(MEETINGS)
+    assert MIC_ONLY_PC == ("On this PC only the microphone is recorded, so the transcript holds only what you say. "
+                           "Recording the computer's sound needs Windows 10 version 2004 or later.")
+    assert shown(w.mic_only) and w.mic_only.value() == MIC_ONLY_PC and not shown(w.sound_row)
+    assert w.mic_row.y() < w.mic_only.y() < w.msep1.y()
+    assert w.micon1.done
+
+
 def test_meetings_on_a_mac_that_cannot_record_its_sound(make, ctl):
     from lyssna.ui.layout.setup import MIC_ONLY_MAC
     from lyssna.ui.setup_window import MEETINGS

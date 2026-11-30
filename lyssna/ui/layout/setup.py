@@ -15,8 +15,10 @@ COMPUTER_SOUND_WHY = "So Lyssna can hear the other people in the call."
 # Where the system asks no permission for the computer's sound (Windows): the row is done from the start.
 COMPUTER_SOUND_RECORDED = "The computer's sound is recorded too"
 COMPUTER_SOUND_NO_PERMISSION = "So Lyssna can hear the other people in the call. Windows asks no permission for this."
-# Where the computer's sound cannot be recorded: on a Mac before 14.2.
-MIC_ONLY_MAC =("On this Mac only the microphone is recorded, so the transcript holds only what you say. "
+# Where the computer's sound cannot be recorded: on a Mac before 14.2, on Windows before 10 version 2004.
+MIC_ONLY_PC = ("On this PC only the microphone is recorded, so the transcript holds only what you say. "
+               "Recording the computer's sound needs Windows 10 version 2004 or later.")
+MIC_ONLY_MAC = ("On this Mac only the microphone is recorded, so the transcript holds only what you say. "
                 "Recording the computer's sound needs macOS 14.2 or later.")
 
 W = 540.0          # window content width
