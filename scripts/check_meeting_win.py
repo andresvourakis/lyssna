@@ -11,14 +11,16 @@ the transcript. Run by .github/workflows/windows-meeting.yml; it needs an output
                                         [--skip-transcript]
         The checks:
         1. the test sounds: a tone sequence and spoken sentences in the Windows voice (SAPI);
-        2. each kind of loopback (process, endpoint) records the tones played by the other
-           process: found by correlation, with the right pitches, at the right moment (so a
-           quiet start with no buffers is filled in), and closing lets the device go;
-        3. process loopback leaves out sound Lyssna's own process plays (its read-aloud voice);
-           endpoint loopback records it (it cannot tell);
-        4. a whole meeting through MeetingCapture with the real microphone (the virtual cable's
+        2. the computer's sound records the tones played by the other process: found by
+           correlation, with the right pitches, at the right moment, silence delivered while
+           nothing plays, and closing lets the capture go;
+        3. it leaves out sound Lyssna's own process plays (its read-aloud voice);
+        4. it goes on when the default output changes mid-recording (a second output exists on
+           the virtual sound card; the default is switched as Settings does, through the
+           system's IPolicyConfig);
+        5. a whole meeting through MeetingCapture with the real microphone (the virtual cable's
            input) and the computer's sound: both tracks written, the speech in the "others" track;
-        5. the real transcript (Parakeet and the two speaker models, downloaded into the work
+        6. the real transcript (Parakeet and the two speaker models, downloaded into the work
            folder): the spoken words are there, under a speaker other than "Me".
 
 The report lists every check and its numbers, and the job summary gets the short form. Exit
@@ -230,16 +232,15 @@ class Report:
 
 # -- the checks ---------------------------------------------------------------------------------
 
-def capture(mode: str, play, lead: float = 1.0, tail: float = 0.8) -> dict:
-    """Record the computer's sound with `mode` loopback while `play()` plays; the samples, the
-    rate, when the track started and when the sound started (wall times), and how it closed."""
+def capture(play, lead: float = 1.0, tail: float = 0.8) -> dict:
+    """Record the computer's sound while `play()` plays; the samples, the rate, when the track
+    started and when the sound started (wall times), and how it closed."""
     from lyssna.win import sysaudio
 
     chunks: list[np.ndarray] = []
     rates: set[float] = set()
     lost = threading.Event()
-    backend = sysaudio._WasapiBackend(mode)
-    inp = sysaudio.EngineInput(backend)
+    inp = sysaudio.EngineInput()
     opened_at = time.time()
     rate = inp.open(lambda c, r: (chunks.append(np.array(c)), rates.add(r)), lost.set)
     opened = time.time()
@@ -247,14 +248,13 @@ def capture(mode: str, play, lead: float = 1.0, tail: float = 0.8) -> dict:
     during_lead = sum(len(c) for c in chunks)
     started = play()
     time.sleep(tail)
-    continuous = backend.continuous
     t = time.time()
     inp.close()
     closed_in = time.time() - t
     left = [th.name for th in threading.enumerate() if th.name == "lyssna-sysaudio"]
     samples = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
     return {"samples": samples, "rate": rate, "rates": sorted(rates), "opened": opened, "open_took": opened - opened_at,
-            "started": started, "lead_samples": during_lead, "lost": lost.is_set(), "continuous": continuous,
+            "started": started, "lead_samples": during_lead, "lost": lost.is_set(),
             "closed_in": closed_in, "threads_left": left, "wall": time.time() - opened}
 
 
@@ -272,17 +272,18 @@ def judge_tones(c: Check, got: dict, ref16: np.ndarray, report: Report, key: str
     level = db(track[at: at + len(ref16)]) if at >= 0 else -200.0
     wall_ok = abs(len(track) / 16000 - got["wall"]) < 0.5
     timing_ok = at >= 0 and -0.05 <= found - expected <= 0.5
-    ok = corr >= 0.8 and pitch_ok and level > -30 and timing_ok and wall_ok and not got["lost"] and \
+    quiet_ok = got["lead_samples"] >= 0.8 * got["rate"]  # the quiet second before the tones came as buffers
+    ok = corr >= 0.8 and pitch_ok and level > -30 and timing_ok and wall_ok and quiet_ok and not got["lost"] and \
         got["closed_in"] < 2.5 and not got["threads_left"]
     report.facts[key] = {"rate": got["rate"], "rates": got["rates"], "open_s": round(got["open_took"], 3),
-                         "continuous": got["continuous"], "track_s": round(len(track) / 16000, 3),
+                         "track_s": round(len(track) / 16000, 3),
                          "wall_s": round(got["wall"], 3), "lead_samples": got["lead_samples"],
                          "correlation": round(corr, 4), "found_at_s": round(found, 3),
                          "expected_at_s": round(expected, 3), "pitches": pitches, "level_db": round(level, 1),
                          "closed_in_s": round(got["closed_in"], 3), "lost": got["lost"]}
     report.done(c, ok,
-                f"opened in {got['open_took']:.2f} s at {got['rate']:.0f} Hz; silence delivered as buffers: "
-                f"{'yes' if got['continuous'] else 'no'} ({got['lead_samples']} samples in the quiet second before the tones)",
+                f"opened in {got['open_took']:.2f} s at {got['rate']:.0f} Hz; {got['lead_samples']} samples in the "
+                f"quiet second before the tones (silence must come as buffers: at least 80 %)",
                 f"track {len(track) / 16000:.2f} s for {got['wall']:.2f} s of wall time (must be within 0.5 s)",
                 f"tones found by correlation {corr:.3f} (needs 0.8) at {found:.3f} s; they started playing at "
                 f"{expected:.3f} s (found must be 0 to 0.5 s later)",
@@ -331,7 +332,7 @@ def probe_endpoints(play) -> list[str]:
                     device = s._out_ptr(devices, 4, "Item", (ctypes.c_uint32,), i)
                     key = f"{'loopback of output' if loopback else 'input'} {s._device_id(device)[-12:]}"
                     try:
-                        opened.append((key,) + open_client(device, loopback))
+                        opened.append((key, *open_client(device, loopback)))
                         results[key] = {"buffers": 0, "silent": 0, "peak": 0.0}
                     except Exception as e:
                         results[key] = {"error": f"{type(e).__name__}: {e}"}
@@ -343,7 +344,7 @@ def probe_endpoints(play) -> list[str]:
             args = (ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
                     ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64))
             while not stop.is_set():
-                for key, client, capture, block in opened:
+                for key, _client, capture, block in opened:
                     r = results[key]
                     while True:
                         if s._vcall(capture, 5, (ctypes.POINTER(ctypes.c_uint32),), ctypes.byref(size)) < 0 or not size.value:
@@ -387,11 +388,129 @@ def probe_endpoints(play) -> list[str]:
     return lines
 
 
-def check_own_sound(report: Report, mode: str, tones_wav: Path, expect_heard: bool) -> None:
-    c = report.check(f"{mode} loopback {'records' if expect_heard else 'leaves out'} sound played by Lyssna's own process",
-                     must_pass=True)
+def _in_mta(fn, timeout: float = 20.0):
+    """Run fn() on a thread of its own in COM's multithreaded apartment; its result or error."""
+    from lyssna.win import sysaudio as s
+
+    out: dict = {}
+
+    def run() -> None:
+        owed = s._com_enter()
+        try:
+            out["value"] = fn()
+        except Exception as e:
+            out["error"] = e
+        finally:
+            if owed:
+                s._dll("ole32").CoUninitialize()
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(timeout)
+    if "error" in out:
+        raise out["error"]
+    return out.get("value")
+
+
+def outputs() -> tuple[list[str], str]:
+    """The ids of the active outputs, and the default one's."""
+    import ctypes
+
+    from lyssna.win import sysaudio as s
+
+    def read():
+        enumerator = s._enumerator()
+        try:
+            devices = s._out_ptr(enumerator, 3, "EnumAudioEndpoints", (ctypes.c_int, ctypes.c_uint32), s._RENDER, 1)
+            count = ctypes.c_uint32()
+            s._vcall(devices, 3, (ctypes.POINTER(ctypes.c_uint32),), ctypes.byref(count))
+            ids = []
+            for i in range(count.value):
+                device = s._out_ptr(devices, 4, "Item", (ctypes.c_uint32,), i)
+                ids.append(s._device_id(device))
+                s._release(device)
+            s._release(devices)
+            default = s._default_device(enumerator)
+            default_id = s._device_id(default) if default else ""
+            s._release(default)
+            return ids, default_id
+        finally:
+            s._release(enumerator)
+
+    return _in_mta(read)
+
+
+def set_default_output(device_id: str) -> None:
+    """Make `device_id` the default output for every role, as Settings does: the system's
+    IPolicyConfig (undocumented, used by every sound switcher), on its Windows 7 and later layout."""
+    import ctypes
+
+    from lyssna.win import sysaudio as s
+
+    def switch():
+        out = ctypes.c_void_p()
+        s._ok(s._dll("ole32").CoCreateInstance(ctypes.byref(s._guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")), None,
+                                               s._CLSCTX_ALL, ctypes.byref(s._guid("F8679F50-850A-41CF-9C72-430F290290C8")),
+                                               ctypes.byref(out)), "CoCreateInstance(PolicyConfig)")
+        try:
+            for role in (0, 1, 2):
+                s._ok(s._vcall(out.value, 13, (ctypes.c_wchar_p, ctypes.c_int), device_id, role), "SetDefaultEndpoint")
+        finally:
+            s._release(out.value)
+
+    _in_mta(switch)
+
+
+def check_device_change(report: Report, player: Player, tones_wav: Path, ref16: np.ndarray) -> None:
+    c = report.check("the computer's sound goes on when the default output changes mid-recording")
     try:
-        got = capture(mode, lambda: play_here(tones_wav))
+        ids, default = outputs()
+    except Exception as e:
+        report.done(c, False, f"the outputs could not be listed: {type(e).__name__}: {e}")
+        return
+    others = [i for i in ids if i != default]
+    if not others:
+        c.must_pass = False
+        report.done(c, None, f"only one output ({len(ids)}): nothing to switch to")
+        return
+    plays: list[str] = []
+
+    def play() -> float:
+        started = player.play(tones_wav)
+        set_default_output(others[0])
+        time.sleep(0.5)
+        _, now = outputs()
+        plays.append(f"default output after the switch: {'the other one' if now == others[0] else 'unchanged'}")
+        try:
+            player.play(tones_wav)
+            plays.append("the second play went to the new default output")
+        except RuntimeError as e:
+            plays.append(f"the player could not play on the new default output: {e}")
+        finally:
+            set_default_output(default)
+        return started
+
+    try:
+        got = capture(play)
+    except Exception as e:
+        report.done(c, False, f"{type(e).__name__}: {e}")
+        return
+    track = to16k(got["samples"], int(got["rate"]))
+    first, corr1 = locate(track, ref16)
+    after = first + len(ref16) if first >= 0 else 0
+    second, corr2 = locate(track[after:], ref16)
+    ok = corr1 >= 0.8 and corr2 >= 0.8 and not got["lost"] and abs(len(track) / 16000 - got["wall"]) < 0.5
+    report.facts["device_change"] = {"first": round(corr1, 4), "second": round(corr2, 4), "lost": got["lost"],
+                                     "track_s": round(len(track) / 16000, 2), "wall_s": round(got["wall"], 2)}
+    report.done(c, ok, *plays, f"tones before the switch: correlation {corr1:.3f} at {first / 16000:.2f} s",
+                f"tones after the switch: correlation {corr2:.3f} at {(after + second) / 16000:.2f} s (both need 0.8)",
+                f"track {len(track) / 16000:.2f} s for {got['wall']:.2f} s of wall time; lost: {got['lost']}")
+
+
+def check_own_sound(report: Report, tones_wav: Path) -> None:
+    c = report.check("the computer's sound leaves out sound played by Lyssna's own process (its read-aloud voice)")
+    try:
+        got = capture(lambda: play_here(tones_wav))
     except Exception as e:
         report.done(c, False, f"{type(e).__name__}: {e}")
         return
@@ -399,9 +518,9 @@ def check_own_sound(report: Report, mode: str, tones_wav: Path, expect_heard: bo
     level = db(track)
     peak = float(np.max(np.abs(track))) if len(track) else 0.0
     heard = peak > 0.01
-    report.facts[f"own_{mode}"] = {"level_db": round(level, 1), "peak": round(peak, 5)}
-    report.done(c, heard == expect_heard, f"track {len(track) / 16000:.2f} s, level {level:.1f} dBFS, peak {peak:.4f} "
-                f"({'heard' if heard else 'silent'}; expected {'heard' if expect_heard else 'silent'})")
+    report.facts["own_sound"] = {"level_db": round(level, 1), "peak": round(peak, 5)}
+    report.done(c, not heard and not got["lost"], f"track {len(track) / 16000:.2f} s, level {level:.1f} dBFS, "
+                f"peak {peak:.4f} ({'heard' if heard else 'silent'}; must be silent)")
 
 
 class SilentMicrophone:
@@ -627,17 +746,14 @@ def run_checks(args) -> int:
                      must_pass=False)
     report.done(c, None, *probe_endpoints(lambda: player.play(tones_wav)))
 
-    for mode in ("process", "endpoint"):
-        c = report.check(f"{mode} loopback records the tones another process plays")
-        try:
-            got = capture(mode, lambda: player.play(tones_wav))
-        except Exception as e:
-            report.done(c, False, f"{type(e).__name__}: {e}")
-            continue
-        judge_tones(c, got, ref16, report, mode)
+    c = report.check("the computer's sound records the tones another process plays")
+    try:
+        judge_tones(c, capture(lambda: player.play(tones_wav)), ref16, report, "tones")
+    except Exception as e:
+        report.done(c, False, f"{type(e).__name__}: {e}")
 
-    check_own_sound(report, "process", tones_wav, expect_heard=False)
-    check_own_sound(report, "endpoint", tones_wav, expect_heard=True)
+    check_own_sound(report, tones_wav)
+    check_device_change(report, player, tones_wav, ref16)
 
     folder = check_meeting(report, work, player, speech_wav, tones_wav) if speech_wav else None
     if folder is not None and not args.skip_transcript:
