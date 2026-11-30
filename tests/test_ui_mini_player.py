@@ -1898,7 +1898,7 @@ def _solid_colours(widget) -> set[tuple[int, int, int]]:
 
 
 @pytest.mark.parametrize("name", ["orange", "pink", "green", "yellow", "classic"])
-def test_beside_the_red_dot_the_wave_is_the_content_colour(meeting_pill, name):
+def test_the_meeting_capsule_wave_is_the_theme_accent(meeting_pill, name):
     from lyssna.ui import theme
 
     p = meeting_pill
@@ -1907,15 +1907,16 @@ def test_beside_the_red_dot_the_wave_is_the_content_colour(meeting_pill, name):
         for mode in ("light", "dark"):
             theme.set_scheme(mode)
             ink, live = theme.content().getRgb()[:3], theme.accent().getRgb()[:3]
+            assert (live == ink) == (name == "classic"), (name, mode)  # classic: the content colour
             cap = p.meeting
             p._set_meeting(meeting())
             cap.wave.opacity = 1.0
-            assert _solid_colours(cap.wave) == {ink}, (name, mode)  # recording: no accent beside the red
+            assert _solid_colours(cap.wave) == {live}, (name, mode)  # recording: the accent, as dictating
             p._set_meeting(meeting("processing", progress=0.5))
             cap.wave.opacity = 1.0
-            assert _solid_colours(cap.wave) == {ink}, (name, mode)
-            assert live in _solid_colours(cap.mark), (name, mode)  # no red dot while writing: the ring keeps the accent
-            assert _solid_colours(p.wave) == {live}, (name, mode)  # the dictation capsule's wave keeps the accent
+            assert _solid_colours(cap.wave) == {live}, (name, mode)  # writing the transcript: still the accent
+            assert live in _solid_colours(cap.mark), (name, mode)  # the writing ring is the accent too
+            assert _solid_colours(p.wave) == {live}, (name, mode)  # the dictation capsule's wave, alike
     finally:
         theme.set_scheme(None)
 
