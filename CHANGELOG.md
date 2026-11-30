@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+- The meetings list no longer stops responding after you delete a meeting.
+  On a Mac, after you used a meeting's right-click menu, clicking another
+  meeting did nothing until you restarted Lyssna.
+- The wave in the meeting capsule has the theme's colour again, as the
+  dictation capsule's wave does.
+
 ## 0.5.0
 
 - Meeting notes. Lyssna records a meeting and writes down who said what. It
