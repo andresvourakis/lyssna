@@ -72,7 +72,7 @@ def test_the_legacy_names_keep_their_meaning():
     assert BASES["classic"] == {"light": (CREAM, INK_TEXT), "dark": (INK, CREAM)}
 
 
-def test_every_accent_reads_against_its_surfaces_and_carries_a_readable_glyph(qapp):
+def test_every_accent_shows_on_its_surfaces_and_carries_a_readable_glyph(qapp):
     from lyssna.ui import theme
 
     panel = tuple(round(v * 255) for v in PANEL_BG[:3])
@@ -80,9 +80,10 @@ def test_every_accent_reads_against_its_surfaces_and_carries_a_readable_glyph(qa
         if accent is None:
             continue
         light, dark = ACCENTS[accent]
-        assert theme.contrast(light, BASES[base]["light"][0]) >= 3.0, name
-        assert theme.contrast(dark, BASES[base]["dark"][0]) >= 3.0, name
-        assert theme.contrast(dark, panel) >= 3.0, name  # accent_on_dark, on the fixed dark panel
+        # Live indicators, also told apart by shape and motion: a sanity floor against the surface.
+        assert theme.contrast(light, BASES[base]["light"][0]) >= 1.5, name
+        assert theme.contrast(dark, BASES[base]["dark"][0]) >= 1.5, name
+        assert theme.contrast(dark, panel) >= 1.5, name  # accent_on_dark, on the fixed dark panel
         for is_dark, fill in ((False, light), (True, dark)):
             glyph = theme.on_accent_rgb(is_dark, name)
             assert glyph in (BASES[base]["light"][0], BASES[base]["light"][1])  # ink or cream

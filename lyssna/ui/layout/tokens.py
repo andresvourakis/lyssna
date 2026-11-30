@@ -44,12 +44,14 @@ BASES: dict[str, dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]]] =
 
 # The accent marks what is live right now (the dictation and meeting wave, the play disc, the
 # progress fill, the download and transcript progress), nothing else. Each has a value for light
-# surfaces and one for dark ones, every one at least 3:1 against the surfaces it is drawn on.
+# surfaces and one for dark ones: the website's brand colours. What they mark is also carried by
+# shape and motion, so they need not reach 3:1 against the surface; the glyph drawn on an accent
+# disc does reach 3:1 against it.
 ACCENTS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
-    "orange": ((0xE4, 0x50, 0x0E), (0xFF, 0x7A, 0x3D)),    # #E4500E / #FF7A3D
-    "pink": ((0xCD, 0x60, 0x55), (0xE9, 0xA7, 0xA0)),      # #CD6055 / #E9A7A0
-    "green": ((0x4F, 0x8F, 0x78), (0x8F, 0xB8, 0xA8)),     # #4F8F78 / #8FB8A8
-    "yellow": ((0xA5, 0x7A, 0x0C), (0xF0, 0xC7, 0x5E)),    # #A57A0C / #F0C75E
+    "orange": ((0xFF, 0x7A, 0x3D), (0xFF, 0x7A, 0x3D)),    # #FF7A3D / #FF7A3D, the website's
+    "pink": ((0xE2, 0x8C, 0x82), (0xE9, 0xA7, 0xA0)),      # #E28C82 / #E9A7A0
+    "green": ((0x63, 0xA5, 0x8C), (0x8F, 0xB8, 0xA8)),     # #63A58C / #8FB8A8
+    "yellow": ((0xE9, 0xB6, 0x2F), (0xF0, 0xC7, 0x5E)),    # #E9B62F / #F0C75E
 }
 
 # The themes a user chooses from (`ui.theme`), in the menu's order: (base, accent), None for no
