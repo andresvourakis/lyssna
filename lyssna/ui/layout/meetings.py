@@ -119,6 +119,9 @@ NOT_SAVED_FOR = 2.4           # seconds the export button says it could not save
 # Soft, earthy colours that sit on the cream and on the ink without shouting. "Me" is always the
 # quiet graphite; the others take the palette in order of their number, so "Speaker 2" keeps
 # its colour in every meeting and after a rename. Each is (light mode, dark mode), 0-255 RGB.
+# The colour themes (the warm oat and forest base) take WARM_PALETTE instead: a muted family
+# kept clear of every theme accent, each at least 3:1 on its surface, told apart by lightness as
+# well as hue so they stay apart for red-green colour blindness. Classic keeps PALETTE.
 
 ME_COLOR = ((0x6F, 0x6A, 0x62), (0xB9, 0xB3, 0xA9))
 PALETTE = (
@@ -129,17 +132,27 @@ PALETTE = (
     ((0xA8, 0x83, 0x2E), (0xD9, 0xB5, 0x62)),   # ochre
     ((0x3B, 0x8A, 0x8C), (0x75, 0xC2, 0xC2)),   # teal
 )
+WARM_PALETTE = (
+    ((0x0F, 0x6B, 0x72), (0x4D, 0x8E, 0x98)),   # deep teal
+    ((0xAD, 0x4E, 0x40), (0xCB, 0x5A, 0x54)),   # clay red
+    ((0x9B, 0x70, 0x2C), (0xC4, 0xA6, 0x51)),   # ochre
+    ((0x5B, 0x2F, 0x60), (0xCD, 0x8B, 0xBA)),   # plum
+    ((0x4D, 0x62, 0x89), (0xA0, 0xBA, 0xE2)),   # slate
+    ((0x42, 0x55, 0x21), (0x94, 0xB1, 0x76)),   # moss
+)
 
 
-def speaker_color(key: str, dark: bool = False) -> tuple[int, int, int]:
+def speaker_color(key: str, dark: bool = False, warm: bool = False) -> tuple[int, int, int]:
     """The speaker's colour: "me" the graphite, "s1" the first of the palette, "s2" the second,
-    wrapping round; any other key a colour picked from its letters, the same every time."""
+    wrapping round; any other key a colour picked from its letters, the same every time. `warm`:
+    the colour themes' palette (WARM_PALETTE), else classic's."""
+    palette = WARM_PALETTE if warm else PALETTE
     if key == "me":
         pair = ME_COLOR
     elif key.startswith("s") and key[1:].isdigit():
-        pair = PALETTE[(max(1, int(key[1:])) - 1) % len(PALETTE)]
+        pair = palette[(max(1, int(key[1:])) - 1) % len(palette)]
     else:
-        pair = PALETTE[sum(map(ord, key)) % len(PALETTE)]
+        pair = palette[sum(map(ord, key)) % len(palette)]
     return pair[1 if dark else 0]
 
 

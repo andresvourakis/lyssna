@@ -92,7 +92,9 @@ def _documents() -> Path:
 
 
 def speaker_qcolor(key: str, alpha: float = 1.0) -> QColor:
-    return theme.rgba(L.speaker_color(key, theme.is_dark()), alpha)
+    """The speaker's colour for the dot and the line beside their words: the warm palette in the
+    colour themes, classic's own in classic."""
+    return theme.rgba(L.speaker_color(key, theme.is_dark(), warm=theme.has_accent()), alpha)
 
 
 def _elided(text: str, font, width: float) -> str:
