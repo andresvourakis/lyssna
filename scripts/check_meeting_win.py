@@ -402,16 +402,108 @@ def check_transcript(report: Report, folder: Path) -> None:
                 f"{sorted(set(SPEECH_WORDS) & mine) or 'none'}")
 
 
+def describe_devices() -> list[str]:
+    """Every active output and input with its mix format, and the default for each role, read
+    through the WASAPI helpers the app uses (on a thread of its own, in COM's MTA)."""
+    import ctypes
+
+    from lyssna.win import sysaudio as s
+
+    lines: list[str] = []
+
+    def name_of(device: int) -> str:
+        store = s._out_ptr(device, 4, "IMMDevice::OpenPropertyStore", (ctypes.c_uint32,), 0)
+        try:
+            key = (ctypes.c_ubyte * 20).from_buffer_copy(
+                bytes(s._guid("A45C254E-DF1C-4EFD-8020-67D146A850E0")) + (14).to_bytes(4, "little"))
+            value = (ctypes.c_ubyte * 24)()
+            s._ok(s._vcall(store, 5, (ctypes.c_void_p, ctypes.c_void_p), ctypes.addressof(key), ctypes.addressof(value)),
+                  "IPropertyStore::GetValue")
+            vt, text = ctypes.c_ushort.from_buffer(value, 0).value, ctypes.c_void_p.from_buffer(value, 8).value
+            name = ctypes.wstring_at(text) if vt == 31 and text else f"(vt {vt})"
+            ctypes.WinDLL("ole32").PropVariantClear(ctypes.c_void_p(ctypes.addressof(value)))
+            return name
+        finally:
+            s._release(store)
+
+    def mix_of(device: int) -> str:
+        client = s._out_ptr(device, s._DEVICE_ACTIVATE, "IMMDevice::Activate",
+                            (ctypes.POINTER(s._GUID), ctypes.c_uint32, ctypes.c_void_p),
+                            ctypes.byref(s._guid(s._IID_IAUDIOCLIENT)), s._CLSCTX_ALL, None)
+        try:
+            mix = s._out_ptr(client, s._CLIENT_GET_MIX_FORMAT, "GetMixFormat")
+            w = s._WAVEFORMATEX.from_address(mix)
+            text = f"{w.nSamplesPerSec} Hz, {w.nChannels} ch, tag {w.wFormatTag:#x}, {w.wBitsPerSample} bits"
+            s._dll("ole32").CoTaskMemFree(mix)
+            return text
+        finally:
+            s._release(client)
+
+    def run() -> None:
+        owed = s._com_enter()
+        enumerator = s._enumerator()
+        try:
+            for flow, label in ((s._RENDER, "output"), (s._CAPTURE, "input")):
+                devices = s._out_ptr(enumerator, 3, "EnumAudioEndpoints", (ctypes.c_int, ctypes.c_uint32), flow, 1)
+                count = ctypes.c_uint32()
+                s._ok(s._vcall(devices, 3, (ctypes.POINTER(ctypes.c_uint32),), ctypes.byref(count)), "GetCount")
+                for i in range(count.value):
+                    device = s._out_ptr(devices, 4, "Item", (ctypes.c_uint32,), i)
+                    try:
+                        lines.append(f"{label}: {name_of(device)}: {mix_of(device)}; id {s._device_id(device)}")
+                    except Exception as e:
+                        lines.append(f"{label} {i}: {type(e).__name__}: {e}")
+                    finally:
+                        s._release(device)
+                s._release(devices)
+                for role, role_name in ((0, "console"), (1, "multimedia"), (2, "communications")):
+                    try:
+                        device = s._out_ptr(enumerator, s._ENUM_DEFAULT_ENDPOINT, "GetDefaultAudioEndpoint",
+                                            (ctypes.c_int, ctypes.c_int), flow, role)
+                        lines.append(f"default {label} for {role_name}: {name_of(device)}")
+                        s._release(device)
+                    except Exception as e:
+                        lines.append(f"default {label} for {role_name}: none ({e})")
+        except Exception as e:
+            lines.append(f"listing failed: {type(e).__name__}: {e}")
+        finally:
+            s._release(enumerator)
+            if owed:
+                s._dll("ole32").CoUninitialize()
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(20)
+    try:
+        from lyssna.win import audio
+
+        def qt_input() -> str:
+            from PySide6.QtMultimedia import QMediaDevices
+
+            d = QMediaDevices.defaultAudioInput()
+            f = d.preferredFormat()
+            return (f"Qt's default input: {d.description() or '(none)'}, preferred {f.sampleRate()} Hz, "
+                    f"{f.channelCount()} ch, {f.sampleFormat().name}")
+
+        lines.append(str(audio.run_on_audio_thread(qt_input, 10)))
+    except Exception as e:
+        lines.append(f"Qt's default input: {type(e).__name__}: {e}")
+    return lines
+
+
 def run_checks(args) -> int:
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     report = Report(Path(args.report) if args.report else None, Path(args.summary) if args.summary else None)
     logging.basicConfig(level=logging.INFO, format="   log %(name)s: %(message)s", stream=sys.stdout)
+    for noisy in ("httpx", "comtypes"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     c = report.check("the machine", must_pass=False)
     v = sys.getwindowsversion()
     report.facts["windows"] = f"{v.major}.{v.minor} build {v.build}"
-    report.done(c, None, f"Windows {v.major}.{v.minor} build {v.build}, Python {sys.version.split()[0]}")
+    report.done(c, None, f"Windows {v.major}.{v.minor} build {v.build}, Python {sys.version.split()[0]}",
+                *describe_devices())
 
     c = report.check("the test sounds: a tone sequence, and two sentences in the Windows voice")
     tones = tone_sequence()

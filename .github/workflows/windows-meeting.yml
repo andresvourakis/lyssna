@@ -20,7 +20,13 @@ on:
 
 jobs:
   meeting:
-    runs-on: windows-latest
+    # windows-2022 is Windows Server 2022, build 20348: the first build Microsoft documents
+    # process loopback for. windows-latest is the newest.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       PYTHONUNBUFFERED: "1"
@@ -79,7 +85,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-meeting-report
+          name: windows-meeting-report-${{ matrix.os }}
           path: |
             meeting-report.txt
             meeting-summary.md
