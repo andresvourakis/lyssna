@@ -1828,6 +1828,13 @@ class MiniPlayer(FloatingPanel):
         if self.form in RESTING or (self._status is None and self.dictation_state not in DICTATING):
             self.show_idle()
 
+    def set_meeting_auto_hide(self, on: bool) -> None:
+        """Switch [meeting] hide_indicator live. Switched on while the capsule shows, it lingers,
+        then tucks away; switched off, a tucked capsule comes back out and stays."""
+        self.meeting_auto_hide = bool(on)
+        if self.form in MEETING_FORMS and not self._moving:
+            self.show_idle()
+
     def set_wave(self, on: bool) -> None:
         """Switch the resting ripple live. The countdown keeps running and may_wave says no;
         switched off, a ripple in flight is cut back to the resting shape."""

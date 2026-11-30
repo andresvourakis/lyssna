@@ -1826,6 +1826,28 @@ def test_with_hide_indicator_it_tucks_like_the_squiggle_and_comes_back_near(hidi
     assert p.meeting.slide == 0.0 and p.alpha() == 1.0
 
 
+def test_hide_while_recording_switches_live_during_a_meeting(hiding):
+    from lyssna.ui.layout.pill import MEET_ACROSS
+
+    p = hiding
+    p._set_meeting(meeting())
+    settle(p)
+    assert p.form == "meeting" and p._auto_watch is None and p.shown == ["meeting"]
+    p.set_meeting_auto_hide(True)  # switched on mid-meeting: lingers, then tucks away
+    assert p.meeting_auto_hide and p._auto_watch is not None
+    settle(p)
+    at(p, 100.0)
+    at(p, 100.0 + LINGER_SECS)
+    settle(p)
+    assert p._tucked and p.meeting.slide == MEET_ACROSS and p.shown == []
+    p.set_meeting_auto_hide(False)  # switched off while tucked: it comes back out and stays
+    settle(p)
+    assert not p._tucked and p.form == "meeting" and p.shown == ["meeting"] and p._auto_watch is None
+    assert p.meeting.slide == 0.0 and p.alpha() == 1.0
+    at(p, 200.0)
+    assert not p._tucked
+
+
 def test_the_dot_breathes_unless_motion_is_reduced(meeting_pill, monkeypatch):
     from lyssna.ui import mini_player as mp
     from lyssna.ui import theme

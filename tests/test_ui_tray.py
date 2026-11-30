@@ -247,7 +247,8 @@ def test_provider_menu_groups_local_and_online(tray):
 
 def test_settings_menu(tray):
     assert rows(tray.settings_menu) == [
-        "Play Button on Selection", "Auto-hide Squiggle", "Squiggle Wave", local_only_title(False), "API Keys", "---",
+        "Play Button on Selection", "Auto-hide Squiggle", "Squiggle Wave", rules.HIDE_INDICATOR_TITLE,
+        local_only_title(False), "API Keys", "---",
         "Edit Config File…", "Open Log", "Clear Audio Cache",
     ]
     keys = rows(tray.key_menu)
@@ -261,14 +262,27 @@ def test_ask_to_record_calls_shows_where_the_computer_can_tell_and_is_persisted(
     monkeypatch.setattr(host, "calls", types.SimpleNamespace(AVAILABLE=True, Watcher=lambda *a, **k: watcher),
                         raising=False)
     tray = make_tray()
-    assert rows(tray.settings_menu)[:4] == ["Play Button on Selection", "Auto-hide Squiggle", "Squiggle Wave",
-                                            rules.DETECT_CALLS_TITLE]
+    assert rows(tray.settings_menu)[:5] == ["Play Button on Selection", "Auto-hide Squiggle", "Squiggle Wave",
+                                            rules.DETECT_CALLS_TITLE, rules.HIDE_INDICATOR_TITLE]
     item = find(tray.settings_menu, rules.DETECT_CALLS_TITLE)
     assert item.isCheckable() and item.isChecked()
     item.trigger()
     assert not item.isChecked() and config.load()["meeting"]["detect_calls"] is False
     item.trigger()
     assert item.isChecked() and config.load()["meeting"]["detect_calls"] is True and started == ["start"]
+
+
+def test_hide_while_recording_is_persisted_and_applied_to_the_pill_at_once(tray):
+    assert rules.HIDE_INDICATOR_TITLE == "Hide While Recording"
+    applied = []
+    tray.on_hide_indicator = applied.append
+    item = find(tray.settings_menu, rules.HIDE_INDICATOR_TITLE)
+    assert item.isCheckable() and not item.isChecked() and tray.ctl.hide_indicator_enabled is False
+    item.trigger()
+    assert item.isChecked() and config.load()["meeting"]["hide_indicator"] is True and applied == [True]
+    assert tray.ctl.hide_indicator_enabled is True
+    item.trigger()
+    assert not item.isChecked() and config.load()["meeting"]["hide_indicator"] is False and applied == [True, False]
 
 
 def test_ask_to_record_calls_is_hidden_where_the_computer_cannot_tell(tray):

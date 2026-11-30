@@ -1316,6 +1316,17 @@ class Controller:
         else:
             self.stop_call_watch()
 
+    @property
+    def hide_indicator_enabled(self) -> bool:
+        """[meeting] hide_indicator: the meeting capsule tucks into the screen edge until the
+        cursor comes near."""
+        return bool(self._meeting_section().get("hide_indicator", config.DEFAULTS["meeting"]["hide_indicator"]))
+
+    def set_hide_indicator(self, enabled: bool) -> None:
+        """Hide While Recording in the menu. Persisted; the app applies it to the pill."""
+        self.cfg = config.update(**{"meeting.hide_indicator": enabled})
+        log.info("hiding the meeting capsule %s", "on" if enabled else "off")
+
     def _calls_polled(self, callers: list, now: float | None = None) -> None:
         """On the watcher's thread, after every poll: offer to record a call once, and stop a
         meeting that recorded during a call when that call ends. A meeting that never saw a

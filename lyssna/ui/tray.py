@@ -43,6 +43,7 @@ from ..meeting.session import MeetingStatus
 from ..menu import (
     DETECT_CALLS_TITLE,
     DICTATE_HEADER,
+    HIDE_INDICATOR_TITLE,
     KEY_MENU_LABELS,
     LISTEN_HEADER,
     LOCAL_HEADER,
@@ -288,6 +289,7 @@ class Tray:
         self.on_meetings: Callable[[], None] = lambda: None  # opens the Meetings window; set by the app
         self.on_auto_hide: Callable[[bool], None] = lambda on: None
         self.on_wave: Callable[[bool], None] = lambda on: None
+        self.on_hide_indicator: Callable[[bool], None] = lambda on: None  # the pill's meeting capsule; set by the app
         self.on_whats_new: Callable[[], None] = lambda: None
         self.whats_new_pending = False  # an update's note is waiting; set by the app at launch
         self.warning = False  # the keyboard and selection access is missing
@@ -504,6 +506,7 @@ class Tray:
         self.item_auto_hide = self._action(s, "Auto-hide Squiggle", self._toggle_auto_hide, checkable=True)
         self.item_wave = self._action(s, "Squiggle Wave", self._toggle_wave, checkable=True)
         self.item_detect_calls = self._action(s, DETECT_CALLS_TITLE, self._toggle_detect_calls, checkable=True)
+        self.item_hide_indicator = self._action(s, HIDE_INDICATOR_TITLE, self._toggle_hide_indicator, checkable=True)
         self.item_local = self._action(s, local_only_title(False), self._toggle_local_only, checkable=True)
         self._build_api_keys(s)
         s.addSeparator()
@@ -646,6 +649,11 @@ class Tray:
 
     def _toggle_detect_calls(self) -> None:
         self.ctl.set_detect_calls(not self.ctl.detect_calls_enabled)
+        self._refresh_checks()
+
+    def _toggle_hide_indicator(self) -> None:
+        self.ctl.set_hide_indicator(not self.ctl.hide_indicator_enabled)
+        self.on_hide_indicator(self.ctl.hide_indicator_enabled)
         self._refresh_checks()
 
     def _toggle_local_only(self) -> None:
@@ -872,6 +880,7 @@ class Tray:
         self.item_auto_hide.setChecked(self.ctl.auto_hide_enabled)
         self.item_wave.setChecked(self.ctl.wave_enabled)
         self.item_detect_calls.setChecked(self.ctl.detect_calls_enabled)
+        self.item_hide_indicator.setChecked(self.ctl.hide_indicator_enabled)
         managed = self.ctl.local_only_managed()
         self.item_local.setChecked(self.ctl.local_only())
         self.item_local.setText(local_only_title(managed))
@@ -993,6 +1002,7 @@ class _PreviewController:
         self.auto_hide_enabled = True
         self.wave_enabled = True
         self.detect_calls_enabled = True
+        self.hide_indicator_enabled = False
         self._local = state.get("local_only", False)
         self._managed = state.get("managed", False)
         self._keys = set(state.get("keys", ()))

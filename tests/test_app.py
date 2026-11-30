@@ -635,6 +635,17 @@ def test_the_panels_leave_screen_sharing_only_while_a_meeting_records(lyssna, mo
     assert calls == ([True, False] if option else [])
 
 
+def test_hide_while_recording_in_the_menu_reaches_the_pill_at_once(lyssna):
+    assert lyssna.tray.on_hide_indicator == lyssna.mini_player.set_meeting_auto_hide
+    lyssna.tray._toggle_hide_indicator()
+    assert lyssna.mini_player.meeting_auto_hide is True and lyssna.ctl.hide_indicator_enabled is True
+    lyssna.tray._toggle_hide_indicator()
+    assert lyssna.mini_player.meeting_auto_hide is False
+    lyssna.tray._toggle_hide_indicator()
+    lyssna._meeting_changed(_meeting("recording"))
+    assert lyssna.mini_player.meeting_auto_hide is True  # a meeting starting reads the same switch
+
+
 def test_the_first_meeting_shows_the_reminder_on_the_main_thread(lyssna, monkeypatch):
     shown = []
     monkeypatch.setattr(lyssna, "show_meeting_consent", lambda start: shown.append(threading.current_thread()))
