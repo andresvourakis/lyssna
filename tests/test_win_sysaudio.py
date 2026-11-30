@@ -12,9 +12,9 @@ import pytest
 
 from lyssna.dictation.recorder import RecorderError
 from lyssna.win import sysaudio
-from lyssna.win.sysaudio import EngineInput, _Format, _Gone, _sample_type, _to_mono
+from lyssna.win.sysaudio import EngineInput, _Format, _Gone, _to_mono
 
-STEREO_48K = _Format(48000, 2, "i2", "process", "fake")
+STEREO_48K = _Format(48000, 2, "i2")
 SECOND = 10_000_000  # 100 ns units
 
 
@@ -33,16 +33,15 @@ def int16_stereo(left, right=None) -> bytes:
 
 class FakeCapture:
     """Stands in for _WasapiBackend: records which thread called what, hands out the packets a
-    test queues, and fails, moves or stalls on request."""
+    test queues, and fails or stalls on request."""
 
-    def __init__(self, fmt=STEREO_48K, continuous=True):
-        self.fmt, self.continuous = fmt, continuous
+    def __init__(self, fmt=STEREO_48K):
+        self.fmt = fmt
         self.calls: list[str] = []
         self.threads: set[str] = set()
         self.packets: queue.Queue = queue.Queue()
         self.start_errors: list[Exception] = []  # raised by the next starts, in order
         self.read_error: Exception | None = None
-        self.move = False
         self.now = 5 * SECOND  # the performance counter, in 100 ns
 
     def _note(self, name):
@@ -63,10 +62,6 @@ class FakeCapture:
             return [self.packets.get(timeout=timeout)]
         except queue.Empty:
             return []
-
-    def moved(self):
-        moved, self.move = self.move, False
-        return moved
 
     def stop(self):
         self._note("stop")
@@ -109,30 +104,17 @@ def wait_for(predicate, seconds=2.0):
 
 # -- the conversion ---------------------------------------------------------------------------
 
-def test_the_sample_types_windows_hands_out():
-    assert _sample_type(1, 16) == "i2" and _sample_type(1, 24) == "i3" and _sample_type(1, 32) == "i4"
-    assert _sample_type(1, 8) == "u1" and _sample_type(3, 32) == "f4"
-    assert _sample_type(0xFFFE, 32, subformat=3) == "f4"  # WAVE_FORMAT_EXTENSIBLE, float: the usual mix format
-    assert _sample_type(0xFFFE, 32, subformat=1) == "i4"
-    for tag, bits in ((3, 16), (1, 12), (0x55, 16)):
-        with pytest.raises(ValueError):
-            _sample_type(tag, bits)
-
-
 def test_int16_stereo_averages_the_channels():
     out = _to_mono(int16_stereo([16384, -32768, 8192], [0, 32767, 8192]), STEREO_48K)
     assert out.dtype == np.float32
     assert out.tolist() == pytest.approx([0.25, -0.5 / 32768, 0.25])
 
 
-def test_float_and_24_and_32_bit_and_8_bit():
+def test_float_too_and_nothing_else():
     floats = np.array([1.0, 0.0, -0.5, -0.5], dtype="<f4").tobytes()
     assert _to_mono(floats, _Format(48000, 2, "f4")).tolist() == pytest.approx([0.5, -0.5])
-    packed = bytes([0x00, 0x00, 0x40, 0x00, 0x00, 0xC0])  # +0.5 and -0.5 in packed 24-bit
-    assert _to_mono(packed, _Format(48000, 1, "i3")).tolist() == pytest.approx([0.5, -0.5])
-    wide = np.array([1 << 30, -(1 << 30)], dtype="<i4").tobytes()
-    assert _to_mono(wide, _Format(44100, 1, "i4")).tolist() == pytest.approx([0.5, -0.5])
-    assert _to_mono(bytes([128, 192, 64]), _Format(8000, 1, "u1")).tolist() == pytest.approx([0.0, 0.5, -0.5])
+    with pytest.raises(ValueError):
+        _to_mono(b"\x00" * 6, _Format(48000, 2, "i3"))
 
 
 def test_a_partial_frame_is_dropped():
@@ -153,10 +135,17 @@ def test_windows_asks_nothing(monkeypatch):
     assert answers == [True, False]
 
 
-def test_off_windows_open_fails_with_a_short_reason(monkeypatch):
+def test_where_it_is_unavailable_open_fails_with_a_short_reason(monkeypatch):
     monkeypatch.setattr(sysaudio, "AVAILABLE", False)
-    with pytest.raises(RecorderError, match="needs Windows"):
+    with pytest.raises(RecorderError, match="needs Windows 10 version 2004"):
         EngineInput(FakeCapture()).open(lambda c, r: None, lambda: None)
+
+
+def test_process_loopback_needs_windows_10_2004(monkeypatch):
+    """The first build OBS Studio offers application capture on; a pretend Windows has none."""
+    assert sysaudio.MIN_BUILD == 19041
+    monkeypatch.delattr(sysaudio.sys, "getwindowsversion", raising=False)
+    assert sysaudio._windows_build() == 0
 
 
 # -- open, read, close -----------------------------------------------------------------------
@@ -247,10 +236,10 @@ def test_silent_buffers_arrive_as_zeros():
 
 # -- timing ------------------------------------------------------------------------------------
 
-def test_a_quiet_stretch_with_no_buffers_is_filled_with_silence():
-    """Endpoint loopback sends nothing while nothing plays: the first sound half a second in
-    must land half a second into the track, as the microphone heard it."""
-    capture, sink = FakeCapture(continuous=False), Sink()
+def test_the_start_of_the_track_is_where_the_capture_opened():
+    """The first buffer recorded half a second after the capture opened lands half a second
+    into the track, as the microphone heard it."""
+    capture, sink = FakeCapture(), Sink()
     inp = EngineInput(capture)
     inp.open(sink, sink.on_lost)
     start = capture.now
@@ -263,26 +252,31 @@ def test_a_quiet_stretch_with_no_buffers_is_filled_with_silence():
     inp.close()
 
 
-def test_small_jitter_and_nonsense_times_are_not_filled():
+def test_a_later_hole_is_filled_and_jitter_and_nonsense_times_are_not():
     capture, sink = FakeCapture(), Sink()
     inp = EngineInput(capture)
     inp.open(sink, sink.on_lost)
     start = capture.now
     capture.now = start + 10 * SECOND
-    capture.feed(int16_stereo([1000] * 480), at=start + SECOND // 20)   # 50 ms late: jitter, kept as it is
-    capture.feed(int16_stereo([1000] * 480), at=start + 100 * SECOND)   # in the future: a bad time, ignored
-    capture.feed(int16_stereo([1000] * 480), at=start - SECOND)         # before the start: ignored
-    capture.feed(int16_stereo([1000] * 480), at=0)                       # no time
-    assert wait_for(lambda: len(sink.chunks) == 4)
-    assert sink.samples().size == 4 * 480
+    capture.feed(int16_stereo([1000] * 480), at=start)                     # 10 ms, on time
+    capture.feed(int16_stereo([1000] * 480), at=start + SECOND // 25)      # 30 ms late: jitter, kept as it is
+    capture.feed(int16_stereo([1000] * 480), at=start + 100 * SECOND)      # in the future: a bad time, ignored
+    capture.feed(int16_stereo([1000] * 480), at=start - SECOND)            # before the start: ignored
+    capture.feed(int16_stereo([1000] * 480), at=0)                          # no time
+    assert wait_for(lambda: len(sink.chunks) == 5)
+    assert sink.samples().size == 5 * 480
+    capture.feed(int16_stereo([1000] * 480), at=start + SECOND)            # a hole after a reopen: filled
+    assert wait_for(lambda: len(sink.chunks) == 6)
+    assert sink.samples().size == 48000 + 480
     inp.close()
 
 
 # -- losing the capture ----------------------------------------------------------------------
 
-def test_process_loopback_that_stops_sending_is_lost_once(monkeypatch):
+def test_a_capture_that_stops_sending_is_lost_once(monkeypatch):
+    """Process loopback sends silence while nothing plays, so no buffer at all is a loss."""
     monkeypatch.setattr(sysaudio, "STALL_SECONDS", 0.05)
-    capture, sink = FakeCapture(continuous=True), Sink()
+    capture, sink = FakeCapture(), Sink()
     inp = EngineInput(capture)
     inp.open(sink, sink.on_lost)
     assert wait_for(lambda: sink.lost == 1)
@@ -293,22 +287,12 @@ def test_process_loopback_that_stops_sending_is_lost_once(monkeypatch):
     assert sink.lost == 1
 
 
-def test_endpoint_loopback_may_stay_quiet(monkeypatch):
-    monkeypatch.setattr(sysaudio, "STALL_SECONDS", 0.05)
-    capture, sink = FakeCapture(continuous=False), Sink()
-    inp = EngineInput(capture)
-    inp.open(sink, sink.on_lost)
-    time.sleep(0.2)
-    assert sink.lost == 0
-    inp.close()
-
-
 def test_a_failed_read_opens_the_capture_again_and_goes_on():
     capture, sink = FakeCapture(), Sink()
     inp = EngineInput(capture)
     inp.open(sink, sink.on_lost)
-    capture.start_errors = [RecorderError("No sound output found")]  # the new output takes a moment
-    capture.read_error = _Gone("GetBuffer failed with HRESULT 0x88890004")
+    capture.start_errors = [OSError("activation failed")]  # the audio service takes a moment to come back
+    capture.read_error = _Gone("GetBuffer failed with HRESULT 0x88890010")
     assert wait_for(lambda: capture.calls.count("start") == 3, 3)
     capture.feed(int16_stereo([1000] * 480))
     assert sink.got.wait(2) and sink.lost == 0
@@ -320,26 +304,9 @@ def test_a_capture_that_cannot_be_opened_again_is_lost(monkeypatch):
     capture, sink = FakeCapture(), Sink()
     inp = EngineInput(capture)
     inp.open(sink, sink.on_lost)
-    capture.start_errors = [RecorderError("No sound output found")] * 100
-    capture.read_error = _Gone("GetBuffer failed with HRESULT 0x88890004")
+    capture.start_errors = [OSError("activation failed")] * 100
+    capture.read_error = _Gone("GetBuffer failed with HRESULT 0x88890010")
     assert wait_for(lambda: sink.lost == 1, 3)
     assert wait_for(lambda: capture.calls[-1:] == ["finish"])
     inp.close()
     assert sink.lost == 1
-
-
-def test_a_new_default_output_is_followed(monkeypatch):
-    """Headphones plugged in: endpoint loopback moves to the new output, at its own rate."""
-    monkeypatch.setattr(sysaudio, "DEVICE_CHECK", 0.01)
-    capture, sink = FakeCapture(_Format(48000, 2, "i2", "endpoint"), continuous=False), Sink()
-    inp = EngineInput(capture)
-    inp.open(sink, sink.on_lost)
-    capture.fmt = _Format(44100, 1, "f4", "endpoint")
-    capture.move = True
-    assert wait_for(lambda: capture.calls.count("start") == 2)
-    capture.feed(np.full(441, 0.5, dtype="<f4").tobytes())
-    assert sink.got.wait(2)
-    chunk, rate = sink.chunks[-1]
-    assert rate == 44100.0 and chunk.tolist() == pytest.approx([0.5] * 441)
-    assert sink.lost == 0
-    inp.close()
