@@ -6,7 +6,7 @@ of one window rather than three windows behind a switch.
     the section: Dictations (history_window.DictationsSection), Meetings
     (meetings_window.MeetingsSection) or Dictionary (history_window.DictionarySection)
     ------------------------------------------------------------------------------------
-    Kept for 30 days on this Mac    Lyssna is free and made by one person. ♥ Support it    Clear History…
+    Kept for 30 days on this Mac    Lyssna is free and maintained by one person. ♥ Support it    Clear History…
 
 What makes it one window is what does not change when the section does. The top bar: the
 mark, the switch, and one search field at the right that searches the section you are in

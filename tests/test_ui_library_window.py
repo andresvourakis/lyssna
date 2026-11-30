@@ -310,23 +310,29 @@ def test_the_top_bar_fits_at_the_narrowest_in_both_fonts(qapp, stores, clock, fo
         theme.use_fonts(None)
 
 
-def test_the_footer_fits_at_the_narrowest(make, stores, clock, monkeypatch):
+@pytest.mark.parametrize("fonts", ["mac", "windows"])
+def test_the_footer_fits_at_the_narrowest(make, stores, clock, monkeypatch, fonts):
     from lyssna import support
 
     monkeypatch.setattr(support, "SITE_URL", "https://example.test")
     monkeypatch.setattr(HistoryStore, "stats", lambda self: {"words_this_week": 10, "words_total": 5000, "dictations": 40})
     dictate(stores, clock, "Something.", NOW)
-    w = make()
-    for width in (LB.MIN_W, LB.W):
-        w.resize(round(width), round(LB.H))
-        w._layout()
-        for name in LB.SECTIONS:
-            w.select(name)
-            parts = [v.geometry() for v in (w.footer_label, w.support_label, w.support_button, w.clear_button)
-                     if not v.isHidden()]
-            for a, b in itertools.pairwise(parts):
-                assert a.x() + a.width() < b.x(), (width, name)
-            assert parts[-1].x() + parts[-1].width() <= width
+    theme.use_fonts(fonts)
+    try:
+        w = make()
+        for width in (LB.MIN_W, LB.W):
+            w.resize(round(width), round(LB.H))
+            w._layout()
+            for name in LB.SECTIONS:
+                w.select(name)
+                parts = [v.geometry() for v in (w.footer_label, w.support_label, w.support_button, w.clear_button)
+                         if not v.isHidden()]
+                for a, b in itertools.pairwise(parts):
+                    assert a.x() + a.width() < b.x(), (width, name)
+                assert parts[-1].x() + parts[-1].width() <= width
+        assert not w.support_label.isHidden()  # at the usual width the sentence still has room
+    finally:
+        theme.use_fonts(None)
 
 
 def test_the_meetings_section_keeps_its_narrow_layout(make, stores, clock):
