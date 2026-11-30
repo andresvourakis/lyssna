@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import theme
@@ -54,6 +54,7 @@ class WaveView(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.level_fn: Callable[[], float] = lambda: 0.0
+        self.color_fn: Callable[[], QColor] = theme.accent  # the line's colour, read at paint time
         self.horizontal = horizontal
         self.mode = "recording"
         self.amplitude = AMP_MIN
@@ -141,7 +142,7 @@ class WaveView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setOpacity(self.opacity)
-        pen = QPen(theme.accent(), STROKE)  # live: the accent (graphite: the content colour)
+        pen = QPen(self.color_fn(), STROKE)  # live: the accent (graphite: the content colour), unless the owner says
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)

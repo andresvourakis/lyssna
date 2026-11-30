@@ -1855,6 +1855,49 @@ def test_the_capsule_moves_only_on_screen(meeting_pill):
     assert not cap.running and not cap.animating()
 
 
+def _solid_colours(widget) -> set[tuple[int, int, int]]:
+    """The colours of `widget`'s fully opaque pixels, drawn on nothing."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QImage, QPainter, QRegion
+    from PySide6.QtWidgets import QWidget
+
+    img = QImage(widget.size(), QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    widget.render(painter, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
+    painter.end()
+    out = set()
+    for x in range(img.width()):
+        for y in range(img.height()):
+            c = QColor.fromRgba(img.pixel(x, y))
+            if c.alpha() == 255:
+                out.add((c.red(), c.green(), c.blue()))
+    return out
+
+
+@pytest.mark.parametrize("name", ["orange", "pink", "green", "yellow", "classic"])
+def test_beside_the_red_dot_the_wave_is_the_content_colour(meeting_pill, name):
+    from lyssna.ui import theme
+
+    p = meeting_pill
+    theme.set_theme(name)
+    try:
+        for mode in ("light", "dark"):
+            theme.set_scheme(mode)
+            ink, live = theme.content().getRgb()[:3], theme.accent().getRgb()[:3]
+            cap = p.meeting
+            p._set_meeting(meeting())
+            cap.wave.opacity = 1.0
+            assert _solid_colours(cap.wave) == {ink}, (name, mode)  # recording: no accent beside the red
+            p._set_meeting(meeting("processing", progress=0.5))
+            cap.wave.opacity = 1.0
+            assert _solid_colours(cap.wave) == {ink}, (name, mode)
+            assert live in _solid_colours(cap.mark), (name, mode)  # no red dot while writing: the ring keeps the accent
+            assert _solid_colours(p.wave) == {live}, (name, mode)  # the dictation capsule's wave keeps the accent
+    finally:
+        theme.set_scheme(None)
+
+
 def test_meeting_updates_from_a_worker_are_coalesced(pill):
     seen = []
     real = pill._set_meeting

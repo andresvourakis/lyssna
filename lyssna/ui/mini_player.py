@@ -14,7 +14,8 @@ One window, one form in it at a time, every switch through _show_form:
              cancel and a finish button; while the speech is turned into text the wave breathes
     meeting  while a meeting records or its transcript is written, in the squiggle's place: built
              as the hands-free dictation capsule is, the red dot breathing at its leading end,
-             the wave meter moving with the sound and the stop disc where the finish disc is;
+             the wave meter moving with the sound (in the content colour: red stands alone, so
+             no accent beside it) and the stop disc where the finish disc is;
              writing the transcript the dot is a progress ring, the wave breathes, the disc goes
              and the far end draws in. Hovered it keeps its shape: the stop disc's tip says the
              running time, the capsule's tip how far the transcript is
@@ -545,6 +546,9 @@ class MeetingCapsule(QWidget):
         self.mark.move(round(a), round(a))  # concentric with the leading round end (top, or left)
         self.wave = WaveView(self.body, horizontal=flat)
         self.wave.level_fn = level_fn
+        # Red means recording and stands alone: beside the red dot the wave is the content colour
+        # in every theme, not the accent (classic draws both alike).
+        self.wave.color_fn = theme.content
         across = (CAP_W - WAVE_W) / 2
         self.wave.move(*(round(v) for v in ((MEET_WAVE_AT, across) if flat else (across, MEET_WAVE_AT))))
         # The finish button's twin: the same disc, colours, glow and click strip.
@@ -2438,7 +2442,8 @@ def _snapshot(widget: QWidget, dpr: float = 2.0):
 class _ThemeSheet(QWidget):
     """Every theme, one row each on its own surface (the current mode's): the reading card, the
     dictate capsule, the meeting capsule recording and writing its transcript, and the docked
-    sliver."""
+    sliver. The dictate capsule's wave is in the accent; the meeting capsule's is in the content
+    colour beside its red dot, and only the writing ring takes the accent there."""
 
     LABEL_W, GAP, TOP = 96.0, 4.0, 30.0
     FORMS = (("Reading", lambda: _preview(lambda mp: mp._update(_reading()))),
