@@ -72,7 +72,8 @@ _SETTLE_MAX = 0.3  # but never wait longer than this for an app to finish writin
 # about our own process is answered by our own UI thread; from a worker thread that the UI
 # thread may be waiting on, that deadlocks, and the Mac version crashed on the same pattern.
 # So if the foreground window is ours, or we cannot tell, the accessibility route says
-# "not supported".
+# "not supported". A selection in our own windows is read from Qt instead
+# (lyssna/ui/own_selection.py).
 
 
 _user32_dll = None

@@ -94,7 +94,7 @@ class LyssnaApp:
     fakes."""
 
     def __init__(self, instance=None, *, events=None, capture=None, control_server=None):
-        from .ui import theme
+        from .ui import own_selection, theme
         from .ui.mini_player import MiniPlayer
         from .ui.selection_button import SelectionButton
         from .ui.toast import Tip, Toast
@@ -211,8 +211,11 @@ class LyssnaApp:
         cap = self._capture
         # The detector spots selection-like gestures; the watcher wants proof that text was
         # really selected (a new UI Automation selection, or a copy on select) before the button shows.
+        # A selection in Lyssna's own windows (a meeting's transcript) is read from Qt, which
+        # capture never asks about our own process (ui/own_selection.py).
+        self.ctl.own_selection = own_selection.selected_text
         self.selection_watcher = SelectionWatcher(
-            probe_selection=cap.ax_selection,
+            probe_selection=self._probe_selection,
             present=self._on_selection_gesture,
             enabled=lambda: self.ctl.selection_button_enabled,
             probe_clipboard=cap.clipboard_change_count,
@@ -475,6 +478,14 @@ class LyssnaApp:
     def _dismiss_button(self) -> None:
         if self.selection_button:
             self.selection_button.dismiss()
+
+    def _probe_selection(self):
+        """The selection the watcher compares (worker thread): in Lyssna's own active window it
+        comes from Qt, anywhere else from the capture module."""
+        from .ui import own_selection
+
+        own = own_selection.probe()
+        return own if own is not None else self._capture.ax_selection()
 
     def _is_over_our_ui(self, p: Point) -> bool:
         """`p` comes from the mouse hook, in physical pixels, which contains_screen_point takes."""

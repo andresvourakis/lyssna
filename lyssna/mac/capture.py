@@ -41,6 +41,7 @@ _AX_ERROR_ATTRIBUTE_UNSUPPORTED = -25205  # kAXErrorAttributeUnsupported
 # calling thread, and AppKit's accessibility code is not thread-safe: a worker-thread call
 # racing the main thread (a click on our status item, say) crashes the app. Every AX read
 # below goes through these checks; hopping to the main thread instead would stall the UI.
+# A selection in our own windows is read from Qt instead (lyssna/ui/own_selection.py).
 
 
 def _on_main_thread() -> bool:

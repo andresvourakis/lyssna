@@ -124,6 +124,9 @@ class Controller:
         self.reader = Reader(self._provider, speed=float(self.cfg.get("speed", 1.0)), cache=cache, on_change=self._changed)
         self.message: str = ""  # transient user-facing notice (errors, "nothing selected")
         self.extensions: dict[str, Callable[[dict], dict]] = {}  # extra socket commands registered by the app layer
+        # The selected text in Lyssna's own active window ("" for none), or None when the
+        # selection is another app's; set by the app (ui/own_selection.py), None without one.
+        self.own_selection: Callable[[], str | None] | None = None
         self.selection_button_enabled: bool = bool(self.cfg.get("ui", {}).get("selection_button", True))
         self.auto_hide_enabled: bool = bool(self.cfg.get("ui", {}).get("auto_hide", True))
         self.wave_enabled: bool = bool(self.cfg.get("ui", {}).get("wave", True))
@@ -596,7 +599,13 @@ class Controller:
             return
 
         def run():
-            text, source = capture.selection_or_clipboard()
+            own = self.own_selection() if self.own_selection is not None else None
+            if own is None:
+                text, source = capture.selection_or_clipboard()
+            elif own.strip():
+                text, source = own, "selection (Lyssna's window)"
+            else:  # our window, nothing selected: never a copy sent to our own window
+                text, source = capture.clipboard_text(), "clipboard"
             if not text.strip():
                 self.notify("Nothing selected")
                 return

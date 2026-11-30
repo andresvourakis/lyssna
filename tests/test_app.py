@@ -249,6 +249,39 @@ def test_over_our_ui_takes_physical_points(lyssna, monkeypatch):
     assert not lyssna._is_over_our_ui(Point(115.0, 115.0))  # a logical point inside would be a miss in physical pixels
 
 
+def test_our_own_window_is_read_from_qt_and_any_other_from_capture(lyssna, monkeypatch):
+    from lyssna.selection import AXSelection
+    from lyssna.ui import own_selection
+
+    assert lyssna.ctl.own_selection == own_selection.selected_text
+    ours = AXSelection(True, "From the transcript", ("qt", 1, 0, 19))
+    theirs = AXSelection(True, "From another app", ("plain", 0, 16))
+    monkeypatch.setattr(lyssna._capture, "ax_selection", lambda: theirs)
+    monkeypatch.setattr(own_selection, "probe", lambda: ours)
+    assert lyssna._probe_selection() is ours
+    monkeypatch.setattr(own_selection, "probe", lambda: None)
+    assert lyssna._probe_selection() is theirs
+
+
+def test_presses_on_the_button_the_player_and_a_toast_never_start_a_selection_check(lyssna, monkeypatch):
+    pressed, gestures = [], []
+    detector = lyssna.mouse.detector
+    assert (detector.on_press, detector.on_select) == (lyssna.selection_watcher.press, lyssna.selection_watcher.gesture)
+    monkeypatch.setattr(detector, "on_press", lambda p, click_state=1: pressed.append(p))
+    monkeypatch.setattr(detector, "on_select", gestures.append)
+    for panel in (lyssna.selection_button, lyssna.mini_player, lyssna.toast):
+        monkeypatch.setattr(panel, "contains_screen_point", lambda x, y, physical=True: True)
+        detector.mouse_down(Point(5.0, 5.0), click_state=2)
+        detector.mouse_dragged(Point(80.0, 5.0))
+        detector.mouse_up(Point(80.0, 5.0))
+        monkeypatch.setattr(panel, "contains_screen_point", lambda x, y, physical=True: False)
+    assert pressed == [] and gestures == []
+    detector.mouse_down(Point(5.0, 5.0))  # anywhere else, a window of ours included, counts
+    detector.mouse_dragged(Point(80.0, 5.0))
+    detector.mouse_up(Point(80.0, 5.0))
+    assert len(pressed) == 1 and len(gestures) == 1
+
+
 def test_controller_status_reaches_the_player(lyssna, monkeypatch):
     playing = Status(state="playing", index=1, total=3, session=1)
     monkeypatch.setattr(Controller, "status", property(lambda self: playing))

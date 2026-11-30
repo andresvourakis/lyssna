@@ -108,6 +108,22 @@ def test_selection_speaks_captured_text(ctl, monkeypatch):
     assert ctl.reader.calls == [("speak", "Picked text.")]
 
 
+def test_selection_in_our_own_window_is_read_from_it_never_copied(ctl, monkeypatch):
+    done = threading.Event()
+    monkeypatch.setattr(controller.capture, "selection_or_clipboard", lambda: pytest.fail("no copy to our own window"))
+    monkeypatch.setattr(controller.capture, "clipboard_text", lambda: "On the clipboard.")
+    speak = ctl.reader.speak
+    ctl.reader.speak = lambda text: (speak(text), done.set())
+    ctl.own_selection = lambda: "From the transcript."
+    ctl.speak_selection()
+    assert done.wait(2)
+    done.clear()
+    ctl.own_selection = lambda: ""  # our window, nothing selected: the clipboard, as anywhere
+    ctl.speak_selection()
+    assert done.wait(2)
+    assert ctl.reader.calls == [("speak", "From the transcript."), ("speak", "On the clipboard.")]
+
+
 def test_selection_with_nothing_selected_notifies(ctl, monkeypatch):
     done = threading.Event()
     monkeypatch.setattr(controller.capture, "selection_or_clipboard", lambda: ("  ", "clipboard"))

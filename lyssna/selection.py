@@ -14,6 +14,10 @@ B. Clipboard. During the gesture someone other than Lyssna put text with a word 
    selected. Lyssna's own clipboard writes never count (capture notes their change counts).
    A button shown on that proof reads the clipboard when pressed, with no Cmd+C sent.
 
+Lyssna's own windows (a meeting's transcript) are not read through Accessibility: the app's
+probe asks Qt first when one of its windows is active (ui/own_selection.py), and that answer is
+compared the same way, as proof A.
+
 Everything else means no button: Accessibility can't answer, the snapshot at mouse-down is
 missing, the selection did not change, or it is empty. Unknown means no. An app that neither
 reports its selection nor copies on select gets no button; the Read Selection hotkey still
