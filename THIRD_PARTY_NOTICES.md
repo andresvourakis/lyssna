@@ -85,6 +85,29 @@ the first time a meeting transcript is made:
   (https://huggingface.co/csukuangfj/speaker-embedding-models), the file
   `3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx`.
 
+## Swedish on this computer
+
+Swedish uses no package beyond those above: the speech models run through
+onnx-asr and the voice through onnxruntime. The three models are not bundled.
+Lyssna downloads them from Hugging Face only when Swedish is added:
+
+- **KB-Whisper small by KBLab, the National Library of Sweden's lab**
+  (https://huggingface.co/KBLab/kb-whisper-small), licensed Apache-2.0. Lyssna
+  uses the int8 ONNX files published in that repository.
+- **Whisper tiny by OpenAI** (https://huggingface.co/openai/whisper-tiny),
+  licensed MIT (https://github.com/openai/whisper/blob/main/LICENSE). Lyssna
+  uses the int8 ONNX export made by onnx-community
+  (https://huggingface.co/onnx-community/whisper-tiny), only to tell which
+  language a recording is in.
+- **Supertonic 3 by Supertone** (https://huggingface.co/Supertone/supertonic-3),
+  licensed BigScience OpenRAIL-M
+  (https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE). The
+  licence lists uses the model and its output may not be put to, and those
+  rules apply to everyone who uses the Swedish voice. Its LICENSE file is
+  downloaded next to the model. Saga and Erik are Lyssna's names for its F1
+  and M1 voices. Lyssna's text front end for it follows the MIT-licensed
+  `supertonic` Python package (1.3.1).
+
 ## The app
 
 | Component | Version | License |

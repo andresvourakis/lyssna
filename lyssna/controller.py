@@ -33,7 +33,7 @@ from .dictation.types import DictationResult, DictationStatus
 from .host import capture  # lyssna.mac.capture on the Mac, lyssna.win.capture on Windows
 from .meeting.calls import CallRules
 from .meeting.session import MeetingSession, MeetingStatus
-from .menu import dictation_privacy, voice_row_label
+from .menu import dictation_privacy
 from .player import Reader, Status
 from .providers import (
     REGISTRY,
@@ -478,9 +478,9 @@ class Controller:
 
     def reading_voices(self) -> tuple[list[tuple[str, str]], str]:
         """([(voice id, label)], current id) for the voice the player shows: the Swedish voices
-        ("Female", "Male") while a Swedish reading is in progress, else the chosen engine's."""
+        ("Saga · SE", "Erik · SE") while a Swedish reading is in progress, else the chosen engine's."""
         if self.reading_language() == languages.SWEDISH:
-            return [(vid, voice_row_label(text, "Swedish")) for vid, text in SupertonicProvider.voices], self.swedish_voice()
+            return list(SupertonicProvider.voices), self.swedish_voice()
         return self.voices(), self.current_voice()
 
     def set_reading_voice(self, name: str) -> None:

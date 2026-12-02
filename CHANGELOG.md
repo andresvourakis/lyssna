@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.0
+
+- Swedish can be added as a supported language, on the Mac and on Windows.
+  Lyssna still installs English only. To add Swedish, choose Supported
+  Languages… in the menu, or the Languages button in Setup, then Add Swedish.
+  It is one download of about 850 MB. Once it is added, dictation and meeting
+  notes understand Swedish and English without a switch. A small model hears
+  which language each dictation, and each piece of a meeting, is in. Reading
+  aloud uses a Swedish voice, Saga or Erik, when the text is Swedish.
+- Swedish dictation is rougher than English. Filler words are removed, but
+  the text is not polished, because the cleanup model only knows English.
+  Lists, the dictionary's corrections and learning from your corrections do
+  not work in Swedish yet. A recording that mixes Swedish and English in one
+  go can lose the English part.
+- Removing Swedish asks first, then deletes its files from the computer.
+- If Lyssna notices Swedish being spoken or read while Swedish is not added,
+  it shows one small message that offers to add it. It does not show it
+  again.
+- The Swedish models run on your computer and download once from Hugging
+  Face: KB-Whisper small by KBLab at the National Library of Sweden for
+  Swedish speech, Whisper tiny to tell the languages apart, and Supertonic 3
+  by Supertone for the Swedish voice. Supertonic 3's licence sets rules for
+  what the voice may not be used for. Its LICENSE file is downloaded next to
+  the model.
+- When Lyssna reads aloud, it prepares the first sentence before the later
+  ones, so reading can start sooner.
+- The player's voice button shows the voice that is reading.
+
 ## 0.5.2
 
 - Messages such as "Call in Zoom. Record it?" now appear next to the pill,

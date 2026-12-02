@@ -20,6 +20,12 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.6.0": (
+        "Swedish can be added. Choose Supported Languages in the menu, then Add Swedish.",
+        "Dictation and meeting notes then understand Swedish and English, and Swedish text is read in a Swedish voice.",
+        "Swedish dictation is rougher than English. Filler words are removed, but the text is not polished.",
+        "Reading aloud can start sooner, because the first sentence is prepared first.",
+    ),
     "0.5.2": (
         "Meeting notes. Lyssna records a meeting on your own computer and writes down who said what. No bot joins the call.",
         "It records your microphone and the computer's sound. Start and stop with Control-Option-M, or Ctrl+Alt+M on Windows.",

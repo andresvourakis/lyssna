@@ -224,12 +224,12 @@ def test_the_badge_opens_a_voice_menu_only_with_voices(pill):
 
 
 def test_the_badge_follows_the_voice_reading_now(pill):
-    pill.voices_fn = lambda: ([("F1", "Female"), ("M1", "Male")], "F1")  # a Swedish reading
-    pill._update(playing(provider="On this Mac (Supertonic 3) · Female"))
-    assert pill.badge.letter == "F" and pill.badge.pickable
+    pill.voices_fn = lambda: ([("F1", "Saga · SE"), ("M1", "Erik · SE")], "F1")  # a Swedish reading
+    pill._update(playing(provider="On this Mac (Supertonic 3) · Saga"))
+    assert pill.badge.letter == "S" and pill.badge.pickable
     pill.badge.perform_click()
     acts = pill._popup.actions()
-    assert [a.text() for a in acts] == ["Female", "Male"] and [a.isChecked() for a in acts] == [True, False]
+    assert [a.text() for a in acts] == ["Saga · SE", "Erik · SE"] and [a.isChecked() for a in acts] == [True, False]
     acts[1].trigger()
     pill._popup.close()
     assert pill.fired[-1] == ("set_voice", "M1")

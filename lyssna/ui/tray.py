@@ -73,7 +73,6 @@ from ..menu import (
     separators_shown,
     theme_title,
     visibility,
-    voice_row_label,
 )
 from ..player import SPEEDS, Status
 from ..providers import REGISTRY, allowed
@@ -892,7 +891,7 @@ class Tray:
             vid = next((v for v, text in voices.items() if text == item.text()), None)
             item.setChecked(vid is not None and vid == voice)
             item.setVisible(vid is not None)  # hidden: belongs to another provider's list
-        swedish = tuple((vid, voice_row_label(text, "Swedish")) for vid, text in self._swedish_voices())
+        swedish = tuple((vid, text) for vid, text in self._swedish_voices())
         if swedish != self._swedish_list:
             for row in self.swedish_rows:
                 self.voice_menu.removeAction(row)
@@ -1357,7 +1356,7 @@ PREVIEWS = {
     "tray.menu.theme": lambda: _preview_tray("theme"),
     "tray.menu.settings.mac": lambda: _preview_tray("settings", style="mac"),
     "tray.menu.settings.windows": lambda: _preview_tray("settings", style="windows"),
-    "tray.menu.voice.swedish": lambda: _preview_tray("voice", swedish=(("F1", "Female · Swedish"), ("M1", "Male · Swedish"))),
+    "tray.menu.voice.swedish": lambda: _preview_tray("voice", swedish=(("F1", "Saga · SE"), ("M1", "Erik · SE"))),
     "tray.menu.languages.mac": lambda: _preview_tray(style="mac"),
     "tray.menu.languages.windows": lambda: _preview_tray(style="windows"),
     "tray.menu.theme.windows": lambda: _preview_tray("theme", style="windows"),

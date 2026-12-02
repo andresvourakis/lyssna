@@ -293,7 +293,8 @@ class SupertonicProvider(Provider):
     price_per_million = 0.0
     default_voice = "F1"
     default_model = "supertonic-3"
-    voices: ClassVar[list[tuple[str, str]]] = [("F1", "Female · Swedish"), ("M1", "Male · Swedish")]
+    # Lyssna's own names for Supertonic's F1 (female) and M1 (male) voices.
+    voices: ClassVar[list[tuple[str, str]]] = [("F1", "Saga · SE"), ("M1", "Erik · SE")]
 
     def __init__(self, cfg: dict, api_key: str = "", lang: str = "sv"):
         super().__init__(cfg, api_key)
@@ -324,7 +325,7 @@ class SupertonicProvider(Provider):
         return f"{self.name}|{self.model}|{self.voice}|{self.lang}"
 
     def describe(self) -> str:
-        """"On this Mac (Supertonic 3) · Female": the player's badge shows the last part's initial."""
+        """"On this Mac (Supertonic 3) · Saga": the player's badge shows the last part's initial."""
         return f"{self.label} · {dict(self.voices)[self.voice].split(' · ')[0]}"
 
     def synthesize(self, text: str) -> Audio:

@@ -534,6 +534,12 @@ def test_the_ui_command_says_whether_dictation_is_ready(lyssna):
     assert lyssna.ctl.dispatch({"cmd": "ui", "show": "setup"})["shown"] == "setup"
 
 
+def test_the_ui_command_checks_the_swedish_code_only_when_asked(lyssna):
+    assert "languages" not in lyssna.ctl.dispatch({"cmd": "ui"})
+    reply = lyssna.ctl.dispatch({"cmd": "ui", "probe": "languages"})
+    assert reply["languages"]["ok"] is True, reply["languages"]
+
+
 def test_shutdown_cancels_the_timers_still_waiting(lyssna):
     from lyssna.ui import mainthread
 

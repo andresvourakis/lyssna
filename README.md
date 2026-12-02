@@ -21,6 +21,7 @@ Lyssna does three things on your Mac or Windows PC. Select text in any app, pres
 - **Meeting notes.** Record a call and get the transcript with each speaker's turns, ready to copy or export. Lyssna records on your computer, so no bot joins the call.
 - **One window.** Your dictations, meetings and dictionary are in one place.
 - **Themes.** Orange, Pink, Green or Yellow, or Classic for the original look.
+- **English, and Swedish as an add-on.** Add Swedish, and dictation, meeting notes and reading aloud work in Swedish and English without a switch.
 - **Free, and it runs on your computer.** No account, no API key, and your text and voice never leave the computer.
 - **Works in any app.** Browsers, mail, PDFs, Slack, the terminal. If you can select it, Lyssna can read it. If you can type in it, Lyssna can dictate into it.
 - **Open source.** GPL-3.0. Read the code, build it yourself, change it.
@@ -138,7 +139,7 @@ Lyssna records your microphone and the computer's sound, and leaves its own read
 
 ## Voices
 
-The default voice is **Kokoro**, a free model that runs on your computer. It needs no account and no key, it downloads once (about 210 MB), and after that it works offline. Pick between eight English voices (US and UK) under **Voice**.
+The default voice is **Kokoro**, a free model that runs on your computer. It needs no account and no key, it downloads once (about 210 MB), and after that it works offline. Pick between eight English voices (US and UK) under **Voice**. With Swedish added (see [Languages](#languages)), Swedish text is read in a Swedish voice, Saga or Erik, which you also pick under **Voice**.
 
 If you want a cloud voice, bring your own API key and pay the provider directly. Choose it under **Voice Provider** and paste the key.
 
@@ -155,11 +156,23 @@ If you want a cloud voice, bring your own API key and pay the provider directly.
 
 A heavy reader (roughly five hours of listening a month) pays a few dollars a month with Inworld or OpenAI. Prices change; check the provider. For a quality and price comparison, see [docs/VOICES.md](docs/VOICES.md).
 
+## Languages
+
+Lyssna installs English. Swedish is an add-on. To add it, choose **Supported Languages…** in the Lyssna menu, or the **Languages** button in **Setup…**, then **Add Swedish**. It is one download of about 850 MB, and after that it works offline. Lyssna also offers it once, with a small message, if it notices Swedish being spoken or read while Swedish is not added.
+
+Once Swedish is added, dictation and meeting notes understand Swedish and English without a switch. A small model hears which language each dictation is in, and each piece of a meeting. Reading aloud uses a Swedish voice when the text is Swedish.
+
+Swedish dictation is rougher than English. Filler words are removed, but the text is not polished, because the cleanup model only knows English. Lists, the dictionary's corrections and learning from your corrections do not work in Swedish yet. A recording that mixes Swedish and English in one go can lose the English part.
+
+The Swedish models run on your computer and come from Hugging Face. **KB-Whisper small** by KBLab, the National Library of Sweden's lab (Apache-2.0), writes Swedish speech. **Whisper tiny** by OpenAI (MIT) tells the languages apart. **Supertonic 3** by Supertone reads Swedish aloud. It is licensed under the BigScience OpenRAIL-M licence, which lists uses the voice may not be put to. Its [LICENSE](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE) file is downloaded next to the model. Saga and Erik are Lyssna's names for Supertonic's F1 and M1 voices.
+
+Removing Swedish in the same place asks first, then deletes its files from the computer.
+
 ## Privacy
 
-- With the local voice (Kokoro) or the system voice of macOS or Windows, your text never leaves the computer.
+- With the local voice (Kokoro, and Supertonic 3 for Swedish) or the system voice of macOS or Windows, your text never leaves the computer.
 - With a cloud voice, each sentence is sent over HTTPS to that provider, using your own key, under that provider's terms.
-- Dictation on your computer keeps your voice and text there. With a cloud engine, the recording goes to OpenAI (or Inworld) and the text to Anthropic, with your own keys.
+- Dictation on your computer keeps your voice and text there, in Swedish as in English. With a cloud engine, the recording goes to OpenAI (or Inworld) and the text to Anthropic, with your own keys.
 - The microphone is on only while you dictate or record a meeting. Dictation recordings stay in memory and are never saved. Dictated text is kept in the history for 30 days.
 - Meeting transcripts are made on your computer and stay there until you delete them. The meeting's audio is deleted once the transcript is made, unless you set `keep_audio = true` under `[meeting]`.
 - API keys are stored in the macOS Keychain, or in Windows Credential Manager on Windows.

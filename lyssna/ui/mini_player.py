@@ -1723,7 +1723,7 @@ class MiniPlayer(FloatingPanel):
         for kit in self._kits.values():
             kit["dock_scrub"].set_fraction(frac)
         voices, current = self._voices()
-        # The initial of the voice reading now: its name in the voice list ("Heart", "Female"),
+        # The initial of the voice reading now: its name in the voice list ("Heart · US", "Saga · SE"),
         # else the last part of the engine's description.
         voice = dict(voices).get(current, "") or (st.provider.split("·")[-1].strip() if st.provider else "")
         self.badge.set_letter((voice[:1] or "S").upper())

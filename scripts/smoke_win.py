@@ -15,7 +15,9 @@ cleanup model is not downloaded and nothing is cleaned: its check asks the runni
 llama_cpp imports there (a DLL left out of the build shows up as an import error) and fails the
 run when it does not, unless --without-cleanup-model says this build leaves it out. The meeting's
 check asks the running app to record the computer's sound for half a second, which it only
-counts, and whether its call watch loaded; nothing is kept and no meeting starts."""
+counts, and whether its call watch loaded; nothing is kept and no meeting starts. The Swedish
+add-on's check asks the running app whether its code imports and runs without models
+(lyssna.language_check); nothing is downloaded."""
 
 from __future__ import annotations
 
@@ -118,6 +120,21 @@ def meeting_lines(ui_reply: dict | None) -> tuple[bool, list[str]]:
     return ok, lines
 
 
+def languages_lines(ui_reply: dict | None) -> tuple[bool, list[str]]:
+    """Whether the Swedish add-on's code works in the app (its modules import, onnx-asr's
+    Whisper preprocessor opens, the voice's text front end and the text language rule run), from
+    its `ui` reply asked with "probe": "languages", with one line per part; the failed ones say
+    so first."""
+    block = (ui_reply or {}).get("languages") or {}
+    parts = block.get("parts") or {}
+    if not parts:
+        return False, ["languages: (not reported)"]
+    failed = [n for n, v in parts.items() if not str(v).startswith("ok")]
+    lines = [f"failed: {', '.join(failed)}"] if failed else []
+    lines += [f"{name}: {value}" for name, value in parts.items()]
+    return block.get("ok") is True and not failed, lines
+
+
 def summary(checks: list[Check]) -> str:
     failed = [c for c in checks if c.failed()]
     if failed:
@@ -169,6 +186,12 @@ def self_check() -> int:
     assert not meeting_lines({"meeting": {**good, "available": False}})[0]
     assert meeting_lines(None) == (False, ["computer's sound: (not reported), available ?, permission ?",
                                            "probe: (not run)", "call watch: (not reported), available ?, ? apps on a microphone now"])
+    ok, lines = languages_lines({"languages": {"ok": True, "parts": {"import lyssna.languages": "ok", "text language": "ok: sv and en"}}})
+    assert ok and lines == ["import lyssna.languages: ok", "text language: ok: sv and en"]
+    bad = {"ok": False, "parts": {"import lyssna.languages": "ok", "import onnx_asr.models.whisper": "error: ImportError: x"}}
+    ok, lines = languages_lines({"languages": bad})
+    assert not ok and lines[0] == "failed: import onnx_asr.models.whisper"
+    assert languages_lines(None) == (False, ["languages: (not reported)"])
     a = Check(1, "a", True, "PASS")
     b = Check(2, "b", False, "INFO")
     assert summary([a, b]).startswith("SMOKE PASSED")
@@ -418,8 +441,17 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 8. reading a sentence
-        c = self.check(8, "lyssna-cli.exe reads a sentence through the app (screenshot 02-reading.png)", False)
+        # 8. Swedish as an add-on language, asked of the running app (nothing is downloaded and
+        # no model is loaded)
+        c = self.check(8, "the built app can load the Swedish add-on's code", True)
+        if app_up:
+            ok, lines = languages_lines(self.ipc({"cmd": "ui", "probe": "languages"}, timeout=30.0))
+            self.done(c, "PASS" if ok else "FAIL", *lines)
+        else:
+            self.done(c, "FAIL", "skipped because the app is not running")
+
+        # 9. reading a sentence
+        c = self.check(9, "lyssna-cli.exe reads a sentence through the app (screenshot 02-reading.png)", False)
         if app_up:
             code, out, err = self.cli(READ_TEXT)
             details = [f"speak: exit {code} {out.strip()} {err.strip()[-400:]}".rstrip()]
@@ -450,8 +482,8 @@ class Smoke:
         else:
             self.done(c, "SKIP", "the app is not running")
 
-        # 9. pause and stop
-        c = self.check(9, "lyssna-cli.exe pause and stop are answered", True)
+        # 10. pause and stop
+        c = self.check(10, "lyssna-cli.exe pause and stop are answered", True)
         if app_up:
             results = []
             for cmd in ("pause", "stop"):
@@ -462,8 +494,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 10. a second copy
-        c = self.check(10, "a second Lyssna.exe exits by itself within 10 s with code 0", True)
+        # 11. a second copy
+        c = self.check(11, "a second Lyssna.exe exits by itself within 10 s with code 0", True)
         if app_up:
             second = subprocess.Popen([str(self.app_exe)], env=self.env, cwd=str(self.dist))
             try:
@@ -480,8 +512,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 11. quit
-        c = self.check(11, "lyssna-cli.exe quit ends the app within 10 s, the pipe marker is gone", True)
+        # 12. quit
+        c = self.check(12, "lyssna-cli.exe quit ends the app within 10 s, the pipe marker is gone", True)
         if app_up:
             code, out, err = self.cli("quit")
             details = [f"quit: exit {code}: {out.strip() or err.strip()}"]
@@ -500,8 +532,8 @@ class Smoke:
         else:
             self.done(c, "FAIL", "skipped because the app is not running")
 
-        # 12. standalone reading
-        c = self.check(12, "lyssna-cli.exe reads by itself with no app running", False)
+        # 13. standalone reading
+        c = self.check(13, "lyssna-cli.exe reads by itself with no app running", False)
         if self.first is not None and self.first.poll() is None:
             self.done(c, "SKIP", "the first copy is still running, so the reading would go to it")
         else:
@@ -511,8 +543,8 @@ class Smoke:
             ended = "did not end within 60 s" if code is None else f"exit {code} after {took:.1f} s"
             self.done(c, "INFO", ended, f"stdout: {out.strip()[-400:]}", f"stderr: {err.strip()[-1200:]}")
 
-        # 13. start at login
-        c = self.check(13, "start at login round trip", False)
+        # 14. start at login
+        c = self.check(14, "start at login round trip", False)
         self.done(c, "SKIP", "not run: it would write the real Run key of this account")
 
     def _cleanup(self) -> None:

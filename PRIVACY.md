@@ -7,6 +7,7 @@ Lyssna is an app for the Mac and for Windows that reads selected text aloud, typ
 - With the local voice (Kokoro, the default) or the system voice of macOS or Windows, text never leaves the computer.
 - With a cloud voice, each sentence goes to that provider over HTTPS, with the user's own key.
 - Dictation runs on the computer by default: the recording and the text never leave it. With an online engine, the recording or the text goes to that provider, with the user's own key.
+- Swedish, when you add it, runs on the computer like English. Swedish recordings, transcripts and text read aloud stay on the computer.
 - The microphone is on only while you dictate or record a meeting. Dictation recordings stay in memory and are never saved or logged.
 - A meeting recording is written to disk while it records, turned into a transcript on the computer and then deleted. The transcript stays on the computer until you delete it. Nothing about a meeting is sent anywhere.
 - No analytics, no telemetry, no crash reporting, no update checks. Lyssna makes no network requests other than the ones listed below.
@@ -26,6 +27,7 @@ Lyssna is an app for the Mac and for Windows that reads selected text aloud, typ
 | Meeting recording | `~/Library/Application Support/Lyssna/meetings/<id>/` (`me.wav` and `others.wav`, readable only by the user) | Until the transcript is made; until the meeting is deleted if `keep_audio = true` is set or the transcript could not be made |
 | Meeting transcripts and speaker names | `~/Library/Application Support/Lyssna/meetings/<id>/meeting.json` (readable only by the user) | Until you delete the meeting |
 | Speaker models | `~/Library/Application Support/Lyssna/dictation/models/` | Until uninstalled |
+| Swedish models (speech, language helper and voice), only if you add Swedish | `~/Library/Application Support/Lyssna/dictation/models/` | Until you remove Swedish, or until uninstalled |
 | API keys | macOS login Keychain, service `io.github.andresvourakis.lyssna`, one item per provider (`inworld`, `cartesia`, `elevenlabs`, `openai`, `anthropic`) | Until removed in **Settings > API Keys** (the Anthropic key only in Keychain Access) or in Keychain Access |
 | Audio cache | `~/Library/Caches/Lyssna/` | Capped at 500 MB, or off (see below) |
 | Usage counter | `~/Library/Application Support/Lyssna/usage.json` | Up to 12 months |
@@ -80,6 +82,8 @@ The menu always shows where text goes with the current voice provider: "Text sta
 
 **Meeting notes:** nothing. The recording, the transcript and the speaker names stay on the Mac. The one exception is the one-time download of the two speaker models (about 36 MB) from huggingface.co, the first time you start a meeting, in the same way as the dictation models.
 
+**Swedish:** nothing. Swedish dictation, Swedish meeting transcripts and Swedish reading aloud run on the Mac like English, and the audio and text stay there. Lyssna tells Swedish from English on the Mac too. The one exception is the one-time download, when you add Swedish, of KB-Whisper small (Swedish speech), Whisper tiny (which language was spoken) and the Supertonic 3 voice with its LICENSE file, about 850 MB in total, from huggingface.co, in the same way as the dictation models. If Swedish is not added, nothing is downloaded for it. When Lyssna notices Swedish in what you dictate or read, it only shows a message offering to add it, and sends nothing.
+
 **Online dictation engines:** with the user's own key, over HTTPS:
 
 | Engine | What is sent | Endpoint |
@@ -131,7 +135,7 @@ The Windows app reads, dictates and connects the same way as the Mac app, and ma
 | Dictation history | `%LOCALAPPDATA%\Lyssna\dictation\history.json` |
 | Failed dictation recordings | `%LOCALAPPDATA%\Lyssna\dictation\failed\` |
 | Dictionary | `%LOCALAPPDATA%\Lyssna\dictation\vocabulary.json` |
-| Dictation models and speaker models | `%LOCALAPPDATA%\Lyssna\dictation\models\` |
+| Dictation models, speaker models and Swedish models | `%LOCALAPPDATA%\Lyssna\dictation\models\` |
 | Meeting recordings and transcripts | `%LOCALAPPDATA%\Lyssna\meetings\` |
 | Local voice model | `%LOCALAPPDATA%\Lyssna\kokoro\` |
 | Usage counter | `%LOCALAPPDATA%\Lyssna\usage.json` |
@@ -139,7 +143,7 @@ The Windows app reads, dictates and connects the same way as the Mac app, and ma
 | Logs | `%LOCALAPPDATA%\Lyssna\Logs\lyssna.log` |
 | API keys | Windows Credential Manager, one generic credential per provider, named `io.github.andresvourakis.lyssna/` followed by the provider (`inworld`, `cartesia`, `elevenlabs`, `openai`, `anthropic`). Windows encrypts it for your account and keeps it on this PC. |
 
-**Downloads.** The Windows app downloads the same files as an Apple silicon Mac, from the same places, and checks each one against a fixed SHA-256 hash: the Kokoro voice (about 210 MB) from the kokoro-onnx project's releases on GitHub, and the Parakeet speech model and the S1-mini cleanup model (about 1.1 GB) from huggingface.co and its download network (hosts under `cdn.hf.co`). Each is downloaded once, the first time it is needed. The Windows system voice is built into Windows, and Lyssna downloads nothing for it.
+**Downloads.** The Windows app downloads the same files as an Apple silicon Mac, from the same places, and checks each one against a fixed SHA-256 hash: the Kokoro voice (about 210 MB) from the kokoro-onnx project's releases on GitHub, and the Parakeet speech model and the S1-mini cleanup model (about 1.1 GB) from huggingface.co and its download network (hosts under `cdn.hf.co`). Each is downloaded once, the first time it is needed. If you add Swedish, its models (about 850 MB) come from huggingface.co in the same way. The Windows system voice is built into Windows, and Lyssna downloads nothing for it.
 
 **Selected text.** Lyssna asks the front app for the selection through Windows UI Automation. If the app does not offer it, Lyssna saves the clipboard, sends Ctrl+C, reads the copied text, and about half a second later puts the saved clipboard back, unless something else changed it in the meantime. It never sends Ctrl+C to a console or terminal window, where Ctrl+C can stop the running program. If nothing is selected, Lyssna reads whatever text is on the clipboard.
 

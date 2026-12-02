@@ -160,12 +160,6 @@ def download_line(what: str, fraction: float) -> str:
     return f"Getting the speech model ready, {int(fraction * 100)}%"
 
 
-def voice_row_label(label: str, language: str) -> str:
-    """A voice's row under its language's header: "Female · Swedish" under "Swedish" is "Female"."""
-    suffix = f" · {language}"
-    return label[:-len(suffix)] if label.endswith(suffix) else label
-
-
 def theme_title(name: str) -> str:
     """The Theme submenu's title, naming the theme drawn now: "Theme: Orange"."""
     return f"{THEME_TITLE}: {THEME_TITLES.get(name, name.title())}"

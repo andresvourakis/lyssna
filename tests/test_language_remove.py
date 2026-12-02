@@ -83,7 +83,7 @@ def test_remove_stops_a_swedish_reading_and_unloads_the_models(ctl, monkeypatch)
     stopped, unloaded = [], []
     monkeypatch.setattr(ctl.reader, "is_active", lambda: True)
     monkeypatch.setattr(type(ctl.reader), "status", property(lambda self: SimpleNamespace(
-        provider=f"{SupertonicProvider.label} · Female")), raising=False)
+        provider=f"{SupertonicProvider.label} · Saga")), raising=False)
     monkeypatch.setattr(ctl.reader, "stop", lambda: stopped.append(True))
     monkeypatch.setattr(whisper, "unload", lambda: unloaded.append("whisper"))
     monkeypatch.setattr(supertonic, "_engine", object())

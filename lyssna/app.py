@@ -516,11 +516,16 @@ class LyssnaApp:
         sound and call watch (the built app's smoke test reads this; with "probe":
         "computer_sound" it also records the computer's sound for half a second). With "show":
         "setup" it also opens the setup window, which is how a second launch brings this copy
-        forward; "shown" in the reply says it did (the legacy Mac app does not)."""
+        forward; "shown" in the reply says it did (the legacy Mac app does not). With "probe":
+        "languages" it also checks the Swedish add-on's code (lyssna.language_check)."""
         reply: dict = {"ok": True}
         if req.get("show") == "setup":
             on_main(self.show_setup)
             reply["shown"] = "setup"
+        if req.get("probe") == "languages":
+            from .language_check import check
+
+            reply["languages"] = check()
 
         def frame(panel):
             if panel is None or not panel.visible():

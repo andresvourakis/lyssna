@@ -82,7 +82,7 @@ def test_not_an_engine_in_the_menu():
 
 
 def test_voices_default_and_names():
-    assert SupertonicProvider.voices == [("F1", "Female · Swedish"), ("M1", "Male · Swedish")]
+    assert SupertonicProvider.voices == [("F1", "Saga · SE"), ("M1", "Erik · SE")]
     assert SupertonicProvider({}).voice == "F1"
     assert SupertonicProvider({"voice": "M1"}).voice == "M1"
     assert SupertonicProvider({"voice": "F3"}).voice == "F1"  # not downloaded: the default instead
@@ -313,7 +313,7 @@ def test_swedish_reading_shows_and_switches_the_swedish_voices(ctl):
     ctl.reload_config()
     ctl.reader = ReadingWith(SupertonicProvider({}, lang="sv"))
     assert ctl.reading_language() == "sv"
-    assert ctl.reading_voices() == ([("F1", "Female"), ("M1", "Male")], "F1")
+    assert ctl.reading_voices() == ([("F1", "Saga · SE"), ("M1", "Erik · SE")], "F1")
     ctl.set_reading_voice("M1")
     assert config.load()["supertonic"]["voice"] == "M1" and ctl.reader.restarts == 1
     assert config.load()["kokoro"]["voice"] == "af_heart"  # the English voice is untouched
@@ -348,7 +348,7 @@ def test_the_reader_names_the_engine_reading_now():
 
 
 def test_describe_ends_with_the_voice_name():
-    assert SupertonicProvider({"voice": "M1"}).describe().endswith(" · Male")
+    assert SupertonicProvider({"voice": "M1"}).describe().endswith(" · Erik")
 
 
 # -- warming the Swedish voice ---------------------------------------------------------------
