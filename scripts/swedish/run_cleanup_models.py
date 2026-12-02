@@ -114,10 +114,11 @@ class Runner:
     """A candidate loaded with its saved prompt prefix (the same technique as s1mini.Runner: the raw
     llama.cpp state after the prefix is saved once and restored before each input)."""
 
-    def __init__(self, model_path: str, system: str, examples, reminder: str, template: str | None = None):
+    def __init__(self, model_path: str, system: str, examples, reminder: str, template: str | None = None,
+                 n_ctx: int = N_CTX):
         from llama_cpp import Llama
 
-        self.llm = Llama(model_path=model_path, n_gpu_layers=-1, n_ctx=N_CTX, flash_attn=True, verbose=False)
+        self.llm = Llama(model_path=model_path, n_gpu_layers=-1, n_ctx=n_ctx, flash_attn=True, verbose=False)
         self.reminder = reminder
         chat = [{"role": "system", "content": system}]
         for transcript, reply in examples:
@@ -240,7 +241,7 @@ def run_candidate(key: str, prompt_name: str, items: list[dict]) -> dict:
     template = None
     if c.base_rev:  # the GGUF's own template is unusable; the base model's, as its card shows it
         template = json.loads(c.template_path.read_text(encoding="utf-8"))["chat_template"]
-    runner = Runner(str(c.path), system, examples, reminder, template)
+    runner = Runner(str(c.path), system, examples, reminder, template, c.n_ctx)
     load_s = time.monotonic() - start
     runner.clean("um so this is a warm up")
     mem_loaded = footprint()[0]
@@ -274,7 +275,7 @@ def run_candidate(key: str, prompt_name: str, items: list[dict]) -> dict:
     return {"model": key, "prompt": prompt_name, "load_s": round(load_s, 2), "timing_s": timing,
             "mem_before": mem0, "mem_loaded": mem_loaded, "mem_peak": peak, "size": c.path.stat().st_size,
             "prefix_tokens": prefix_tokens, "cache_identical": cache_check,
-            "template": "base repo" if template else "gguf", "items": out}
+            "template": "base repo" if template else "gguf", "n_ctx": c.n_ctx, "items": out}
 
 
 def memory_probe(key: str) -> None:
@@ -289,7 +290,7 @@ def memory_probe(key: str) -> None:
     else:
         c = BY_KEY[key]
         template = json.loads(c.template_path.read_text(encoding="utf-8"))["chat_template"] if c.base_rev else None
-        runner = Runner(str(c.path), *PROMPTS["sv"], template)
+        runner = Runner(str(c.path), *PROMPTS["sv"], template, c.n_ctx)
         runner.clean(by_id[TIMING["long"]]["text"])
     after = footprint()
     try:

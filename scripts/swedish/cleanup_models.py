@@ -28,6 +28,7 @@ class Candidate:
     languages: str
     base_rev: str = ""  # set when the GGUF's own chat template is unusable: the base repo's
     # tokenizer_config.json at this commit supplies the template instead
+    n_ctx: int = 8192  # llama.cpp context size used for the test
 
     @property
     def folder(self):
@@ -62,6 +63,12 @@ CANDIDATES: list[Candidate] = [
               "d0976223747697cb51e056d85c532013931fe52e", "gemma-3-4b-it-Q4_K_M.gguf", 0, "",
               "Gemma Terms of Use (use restrictions)", "google/gemma-3-4b-it", "over 140 languages (card)"),
 ]
+# Follow-up (one model): the smaller sibling of the pick, with the app's S1-mini context size.
+CANDIDATES.append(
+    Candidate("qwen3.5-2b", "Qwen3.5 2B", "unsloth/Qwen3.5-2B-GGUF",
+              "f6d5376be1edb4d416d56da11e5397a961aca8ae", "Qwen3.5-2B-Q4_K_M.gguf", 0, "",
+              "Apache-2.0", "Qwen/Qwen3.5-2B", "201 languages and dialects (card; Swedish not named)",
+              n_ctx=4096))
 BY_KEY = {c.key: c for c in CANDIDATES}
 
 MAX_FILE = 2_500_000_000
