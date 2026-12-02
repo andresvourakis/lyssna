@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2
+
+- Messages such as "Call in Zoom. Record it?" now appear next to the pill,
+  wherever it sits: beside it on a side of the screen, above it on the bottom
+  edge, and above the player while something is being read. Before, they
+  could appear at the bottom of the screen, far from the pill.
+- A click on the meeting capsule no longer opens the read-aloud player.
+- Setup, the recording reminder and What's New no longer open with a blue
+  box around their main button on a Mac.
+
 ## 0.5.1
 
 - The meetings list no longer stops responding after you delete a meeting.

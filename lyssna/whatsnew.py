@@ -20,6 +20,13 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.5.2": (
+        "Meeting notes. Lyssna records a meeting on your own computer and writes down who said what. No bot joins the call.",
+        "It records your microphone and the computer's sound. Start and stop with Control-Option-M, or Ctrl+Alt+M on Windows.",
+        "Themes. Choose Orange, Pink, Green, Yellow or Classic in the menu. Classic is the look Lyssna had before.",
+        "Dictations, meetings and the dictionary are now in one window. Setup has a Meetings tab.",
+        "The play button also appears for text you select in a meeting transcript.",
+    ),
     "0.5.1": (
         "Meeting notes. Lyssna records a meeting on your own computer and writes down who said what. No bot joins the call.",
         "It records your microphone and the computer's sound. Start and stop with Control-Option-M, or Ctrl+Alt+M on Windows.",
