@@ -21,6 +21,7 @@ MEETING_HEADER = "Meeting"
 MEETINGS_TITLE = "Meetings…"
 DETECT_CALLS_TITLE = "Ask to Record Calls"  # Settings: offer to record when a call app uses the microphone
 HIDE_INDICATOR_TITLE = "Hide Pill During Meetings"  # Settings: the meeting capsule tucks into the edge ([meeting] hide_indicator)
+LANGUAGES_TITLE = "Languages"  # the row under Theme: "Languages: English, Swedish", with its submenu
 RECORDING_MARK = "●"  # beside the menu bar icon while a meeting records, before its running time
 # The Theme submenu's rows, one per ui.layout.tokens.THEMES entry, in this order.
 THEME_TITLE = "Theme"
@@ -157,6 +158,22 @@ def download_line(what: str, fraction: float) -> str:
     if what == "voice":
         return f"Downloading voice, {int(fraction * 100)}%"
     return f"Getting the speech model ready, {int(fraction * 100)}%"
+
+
+def languages_title(names: list[str]) -> str:
+    """The Languages submenu's title, naming the languages ready now: "Languages: English, Swedish"."""
+    return f"{LANGUAGES_TITLE}: {', '.join(['English', *names])}"
+
+
+def add_language_title(name: str) -> str:
+    """A language not added yet, in the Languages submenu: "Add Swedish…" (opens Setup on Languages)."""
+    return f"Add {name}…"
+
+
+def voice_row_label(label: str, language: str) -> str:
+    """A voice's row under its language's header: "Female · Swedish" under "Swedish" is "Female"."""
+    suffix = f" · {language}"
+    return label[:-len(suffix)] if label.endswith(suffix) else label
 
 
 def theme_title(name: str) -> str:

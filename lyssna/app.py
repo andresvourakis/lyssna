@@ -173,6 +173,9 @@ class LyssnaApp:
         self.setup_window = None
         self.tray.on_setup = self.show_setup
         self.tray.on_setup_dictation = lambda engine: self.show_setup(dictation=engine)
+        # Setup's Languages view: the menu's Languages… and the button on the controller's offer
+        self.tray.on_languages = lambda: self.show_languages()
+        self.ctl.open_languages = lambda: on_main(self.show_languages)
         # One window for dictations, meetings and the dictionary (ui/library_window.py)
         self.library_window = None
         self.tray.on_history = self.show_dictations
@@ -398,6 +401,11 @@ class LyssnaApp:
             self.setup_window.relaunch = self.relaunch
             self.setup_window.on_change = self.tray._refresh_checks
         self.setup_window.show(engine, dictation)
+
+    def show_languages(self) -> None:
+        """Setup, brought forward on its Languages view."""
+        self.show_setup()
+        self.setup_window.open_languages()
 
     def relaunch(self) -> None:
         """Shut down (letting go of the single-copy lock and the control channel), start a fresh

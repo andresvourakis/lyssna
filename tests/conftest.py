@@ -182,7 +182,7 @@ def offline_dictation(isolated_paths, monkeypatch):
     """Dictation state starts fresh in every test; no model loads, nothing goes online."""
     from lyssna.dictation import failed, history, models, vocabulary
     from lyssna.dictation.cleaners import s1mini
-    from lyssna.dictation.transcribers import parakeet
+    from lyssna.dictation.transcribers import parakeet, whisper
 
     def no_model(*args, **kwargs):
         raise AssertionError("a test tried to load a real dictation model")
@@ -197,6 +197,8 @@ def offline_dictation(isolated_paths, monkeypatch):
     monkeypatch.setattr(parakeet, "_make_model", no_model)
     monkeypatch.setattr(parakeet, "_model", None)
     monkeypatch.setattr(parakeet, "_warming", None)
+    monkeypatch.setattr(whisper, "_make_model", no_model)  # KB-Whisper and the language helper
+    monkeypatch.setattr(whisper, "_loaded", {})
     monkeypatch.setattr(s1mini, "_make_runner", no_model)
     monkeypatch.setattr(s1mini, "_runner", None)
     monkeypatch.setattr(s1mini, "_loading", None)

@@ -174,7 +174,56 @@ SPEAKER_EMBEDDING = ModelSet(
 
 SPEAKERS: tuple[ModelSet, ...] = (SPEAKER_SEGMENTATION, SPEAKER_EMBEDDING)
 
-ALL: tuple[ModelSet, ...] = (PARAKEET_V2, PARAKEET_V3, S1_MINI, *SPEAKERS)
+# Swedish (lyssna.languages), only once the user adds it: KBLab's KB-Whisper small, Whisper
+# fine-tuned on 50,000 hours of Swedish, as its own int8 ONNX export, run by onnx-asr like
+# Parakeet; and Whisper tiny (OpenAI, MIT), int8 ONNX by onnx-community, used only to tell
+# which language a recording is in before it goes to Parakeet or KB-Whisper.
+_KB_WHISPER_SMALL = "https://huggingface.co/KBLab/kb-whisper-small/resolve/3564d61a42fc210ceaa55a22a96dd64478959c78"
+_WHISPER_TINY = "https://huggingface.co/onnx-community/whisper-tiny/resolve/ff4177021cc41f7db950912b73ea4fdf7d01d8e7"
+
+KB_WHISPER_SMALL = ModelSet(
+    name="kb-whisper-small",
+    label="KB-Whisper small",
+    maker="KBLab (National Library of Sweden)",
+    files=(
+        ModelFile("encoder_model_int8.onnx", f"{_KB_WHISPER_SMALL}/onnx/encoder_model_int8.onnx",
+                  "bb7931e5a37a93b1f924e11df63397721926011fb5091153222f49e040814280", 92_169_247),
+        ModelFile("decoder_model_merged_int8.onnx", f"{_KB_WHISPER_SMALL}/onnx/decoder_model_merged_int8.onnx",
+                  "d086c6efe30770ed137621c7999145cc757c171306a0e392cb7bb438ac4a08f0", 314_495_772),
+        ModelFile("vocab.json", f"{_KB_WHISPER_SMALL}/vocab.json",
+                  "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9", 835_550),
+        ModelFile("added_tokens.json", f"{_KB_WHISPER_SMALL}/added_tokens.json",
+                  "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1", 34_604),
+        ModelFile("config.json", f"{_KB_WHISPER_SMALL}/config.json",
+                  "140db3a6a718f234e0b6ddbd12841fde9180b97b8689840601d4f4acc8c1d4e1", 3_690),
+    ),
+    license="Apache-2.0",
+    license_url="https://www.apache.org/licenses/LICENSE-2.0",
+    source_url="https://huggingface.co/KBLab/kb-whisper-small",
+)
+
+WHISPER_TINY = ModelSet(
+    name="whisper-tiny",
+    label="Whisper tiny",
+    maker="OpenAI",
+    files=(
+        ModelFile("encoder_model_int8.onnx", f"{_WHISPER_TINY}/onnx/encoder_model_int8.onnx",
+                  "03ff3c99ce804f79a42afd6212c9492eb75e55625926de66f8fc192e9567d336", 10_124_977),
+        ModelFile("decoder_model_merged_int8.onnx", f"{_WHISPER_TINY}/onnx/decoder_model_merged_int8.onnx",
+                  "25e807a962b6349356d0ea5d0dfe530b7e5bf0e2a484aeca0359d03143faddd3", 30_719_241),
+        ModelFile("vocab.json", f"{_WHISPER_TINY}/vocab.json",
+                  "50d6a919f0a0601d56a04eb583c780d18553aa388254ba3158eb6a00f13e2c1a", 1_036_584),
+        ModelFile("added_tokens.json", f"{_WHISPER_TINY}/added_tokens.json",
+                  "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1", 34_604),
+        ModelFile("config.json", f"{_WHISPER_TINY}/config.json",
+                  "46aeea0a406afbeb563fc8e59ca10609203df4299af6a83f73752fef369efd2d", 2_243),
+    ),
+    license="MIT",
+    license_url="https://github.com/openai/whisper/blob/main/LICENSE",
+    source_url="https://huggingface.co/openai/whisper-tiny",
+)
+
+ALL: tuple[ModelSet, ...] = (PARAKEET_V2, PARAKEET_V3, S1_MINI, *SPEAKERS, KB_WHISPER_SMALL, WHISPER_TINY)
 
 
 # -- downloads -------------------------------------------------------------------------------

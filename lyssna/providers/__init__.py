@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import logging
+
 from .. import host, policy
+from . import supertonic
 from .base import Audio, Provider, ProviderError
 from .cartesia import CartesiaProvider
 from .elevenlabs import ElevenLabsProvider
 from .inworld import InworldFlashProvider, InworldProvider
 from .kokoro import KokoroProvider
 from .openai import OpenAIProvider
+from .supertonic import SupertonicProvider
+
+log = logging.getLogger("lyssna.providers")
 
 _PROVIDERS: list[type[Provider]] = [
     InworldProvider,
@@ -69,5 +75,44 @@ def effective_provider(config: dict, wait: bool = True) -> str:
     return local_fallback()
 
 
-__all__ = ["REGISTRY", "Audio", "Provider", "ProviderError", "allowed", "effective_provider", "get_provider",
-           "local_fallback"]
+def language_for_reading(text: str, config: dict) -> tuple[str, bool]:
+    """Which voice reads this text, decided once per reading. Returns (language, offer):
+    language is the code to read in with the language voice (Supertonic) when the text is in a
+    language the user added and downloaded, "" to read with the chosen engine as before; offer
+    is True when the text is in a language that could be added but is not. An online engine
+    the user chose is left alone (those voices read other languages themselves), and so is
+    everything when lyssna.languages is not there."""
+    cls = REGISTRY.get(config.get("provider", ""))
+    if cls is not None and cls.sends_text_off_device and allowed(cls.name, config):
+        return "", False
+    try:
+        from .. import languages
+    except ImportError:
+        return "", False
+    try:
+        added = languages.added(config)
+        if added:
+            lang = languages.text_language(text, [languages.ENGLISH, *added])
+            if lang in added:
+                usable = (lang in supertonic.LANGUAGES and SupertonicProvider.can_run()
+                          and languages.ready(lang) and supertonic.model().present())
+                return (lang if usable else ""), False  # still downloading: today's voice meanwhile
+        missing = [c for c in languages.OPTIONAL if c not in added]
+        if missing and languages.text_language(text, [languages.ENGLISH, *missing]) in missing:
+            return "", True
+    except Exception:
+        log.exception("could not tell the language of the text; reading with the chosen voice")
+    return "", False
+
+
+def reading_provider(text: str, config: dict) -> tuple[Provider, bool]:
+    """(the engine to read this text with, whether to offer adding its language): the
+    configured engine, or Supertonic in the text's language (see language_for_reading)."""
+    lang, offer = language_for_reading(text, config)
+    if lang:
+        return SupertonicProvider(config.get(SupertonicProvider.section(), {}), lang=lang), offer
+    return get_provider(config["provider"], config), offer
+
+
+__all__ = ["REGISTRY", "Audio", "Provider", "ProviderError", "SupertonicProvider", "allowed", "effective_provider",
+           "get_provider", "language_for_reading", "local_fallback", "reading_provider"]

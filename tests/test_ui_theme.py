@@ -171,7 +171,8 @@ def test_the_theme_submenu_lists_the_themes_with_dots_and_marks_the_current(qapp
     rows = [label_of(a) for a in tray.theme_menu.actions()]
     assert rows == list(THEME_TITLES.values())
     titles = [label_of(a) for a in tray.menu.actions()]
-    assert titles.index("Theme: Classic") == titles.index("Settings") - 1  # beside the other preferences
+    # beside the other preferences, with Languages between Theme and Settings
+    assert titles.index("Theme: Classic") == titles.index("Languages: English") - 1 == titles.index("Settings") - 2
     assert all(not a.icon().isNull() for a in tray.theme_menu.actions())
     # The Mac's native menu shows a check beside a row's image: checkable rows. Where Qt draws the
     # menu a checked row's image would be framed instead: plain rows, the dot carries the check.

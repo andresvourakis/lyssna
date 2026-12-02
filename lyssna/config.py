@@ -52,6 +52,7 @@ DEFAULTS: dict = {
                "transcribe_model": "gpt-transcribe"},
     "anthropic": {"api_key": "", "model": "claude-haiku-5-5"},
     "kokoro": {"voice": "af_heart"},
+    "supertonic": {"voice": "F1"},
     "say": {"voice": ""},
     "dictation": {"transcriber": "parakeet", "cleaner": "s1-mini", "cleanup": True, "language": "en",
                   "hotkey": host.DICTATION_KEY_DEFAULT, "hands_free": "space", "history_days": 30, "auto_learn": True,
@@ -61,6 +62,7 @@ DEFAULTS: dict = {
     "parakeet": {"model": "v2"},
     "meeting": {"keep_audio": False, "silence_minutes": 10, "max_hours": 3, "hide_indicator": False,
                 "hide_from_screen_sharing": True, "detect_calls": True},
+    "languages": {"added": [], "offered": []},
 }
 
 TEMPLATE = """# Lyssna configuration. Restart the app after editing hotkeys; everything else is read on the fly.
@@ -179,6 +181,10 @@ model = "claude-haiku-5-5"       # the cleanup model when dictation cleanup uses
 [kokoro]
 voice = "af_heart"               # af_bella, af_nicole, am_michael, am_fenrir, bf_emma, bf_isabella, bm_george ...
 
+[supertonic]
+# The voice for Swedish text once Swedish is added: Supertonic 3 by Supertone, on this computer.
+voice = "F1"                     # F1 (female) or M1 (male)
+
 [say]
 voice = ""                       # empty = best installed system voice (Premium voices win)
 
@@ -194,6 +200,12 @@ max_hours = 3                    # stop by itself after this many hours
 hide_indicator = false           # true = the meeting capsule tucks into the screen edge until the cursor comes near
 hide_from_screen_sharing = true  # true = Lyssna's pill, toasts and buttons are left out of screen sharing during a meeting
 detect_calls = true              # offer to record when a call app (Zoom, Teams, a browser...) uses the microphone
+
+[languages]
+# Languages added beside English (Setup > Languages): "sv" = Swedish. Each one downloads its own
+# speech model and voice once; dictation and meeting notes then tell the languages apart by themselves.
+added = []
+offered = []                     # languages Lyssna already offered once after hearing them. Managed by the app.
 """
 
 if host.IS_WINDOWS:  # the same file, with the Windows places and without the Mac's own voice
@@ -300,6 +312,8 @@ def _toml_value(v) -> str:
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return repr(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
     out = []
     for ch in str(v):
         if ch == "\\":

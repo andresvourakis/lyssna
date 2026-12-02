@@ -65,8 +65,13 @@ class Reader:
         speed: float = 1.0,
         cache: AudioCache | None = None,
         on_change: Callable[[Status], None] | None = None,
+        provider_for_text: Callable[[str, bool], Provider | None] | None = None,
     ):
         self.provider_factory = provider_factory
+        # When set, may pick the engine per reading from its text (e.g. the Swedish voice for
+        # Swedish text): called with the text and True for a new reading, False for a restart;
+        # None means the usual engine from provider_factory.
+        self.provider_for_text = provider_for_text
         self.cache = cache or AudioCache()
         self.on_change = on_change
         self.speed = speed
@@ -83,7 +88,7 @@ class Reader:
             self._set(state="idle", error="Nothing to read")
             return False
         try:
-            provider = self.provider_factory()
+            provider = self._new_provider(text, True)
         except ProviderError as e:
             self._set(state="idle", error=str(e))
             return False
@@ -102,8 +107,9 @@ class Reader:
         """Re-open the running reading with a fresh provider (e.g. a new voice), starting
         over at the current sentence. Chunks, progress and the paused state carry over, and
         so does the session number, so the UI treats it as a skip rather than a new reading."""
+        current = self._session
         try:
-            provider = self.provider_factory()
+            provider = self._new_provider(" ".join(current.chunks) if current else "", False)
         except ProviderError as e:
             self._set(error=str(e))
             return False
@@ -130,6 +136,10 @@ class Reader:
             self._emit()
             self._start(session)
         return True
+
+    def _new_provider(self, text: str, first: bool) -> Provider:
+        chosen = self.provider_for_text(text, first) if self.provider_for_text is not None else None
+        return chosen if chosen is not None else self.provider_factory()
 
     def stop(self) -> None:
         with self._lock:

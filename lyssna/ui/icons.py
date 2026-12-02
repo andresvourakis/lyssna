@@ -311,6 +311,18 @@ def _gearshape(w: float) -> QPainterPath:
     return _union(_stroke(gear, w), _stroke(hole, w))
 
 
+def _globe(w: float) -> QPainterPath:
+    """A globe: the outline, one meridian as a narrow ellipse, the equator and two latitudes."""
+    r = 0.46 - w / 2
+    ring = _circle(0.0, 0.0, r)
+    meridian = QPainterPath()
+    meridian.addEllipse(QRectF(-r * 0.45, -r, 2 * r * 0.45, 2 * r))
+    lat = r * 0.5
+    half = math.sqrt(r * r - lat * lat) - w * 0.3
+    lines = _union(_line((-r, 0.0), (r, 0.0)), _line((-half, -lat), (half, -lat)), _line((-half, lat), (half, lat)))
+    return _union(_stroke(ring, w), _stroke(meridian, w * 0.85), _stroke(lines, w * 0.85))
+
+
 def _record(w: float) -> QPainterPath:
     """A solid dot (the meeting's record light)."""
     return _circle(0.0, 0.0, 0.40)
@@ -373,6 +385,7 @@ ICONS: dict[str, Callable[[float], QPainterPath]] = {
     "ellipsis": _ellipsis,
     "exclamationmark.triangle": _exclamation_triangle,
     "gearshape": _gearshape,
+    "globe": _globe,
     "circle.fill": _record,
     "record.circle": _record_circle,
     "stop.fill": _stop,

@@ -15,11 +15,28 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["FILLER_SOUNDS", "NUMBER_WORDS", "edit_distance", "format_lists", "light_clean"]
+__all__ = ["FILLER_SOUNDS", "NUMBER_WORDS", "SWEDISH_FILLER_SOUNDS", "SWEDISH_FILLER_WORDS", "edit_distance",
+           "format_lists", "light_clean"]
 
 # Stand-alone filler sounds. Words such as "like", "you know" and "I mean" are deliberately
 # absent: without a model it is not possible to tell when they carry meaning.
 FILLER_SOUNDS: frozenset[str] = frozenset({"um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "mm"})
+
+# Swedish (light_clean(..., language="sv")): the hesitation sounds, always removed, and a few
+# words that are fillers only in a clear filler position: set off by commas ("det var, typ,
+# tre") or opening a sentence before a comma ("Alltså, vi ..."). Anywhere else they are real
+# words ("vilken typ av bil", "han är alltså sjuk") and stay. When unsure, the word stays.
+SWEDISH_FILLER_SOUNDS: frozenset[str] = frozenset({"eh", "ehm", "öh", "öhm", "äh", "ähm", "hmm", "mm", "um", "uh"})
+SWEDISH_FILLER_WORDS: frozenset[str] = frozenset({"liksom", "typ", "alltså", "ba"})
+_SV_NUMBER_WORDS: frozenset[str] = frozenset(
+    {
+        "noll", "en", "ett", "två", "tre", "fyra", "fem", "sex", "sju", "åtta", "nio", "tio", "elva",
+        "tolv", "tretton", "fjorton", "femton", "sexton", "sjutton", "arton", "nitton", "tjugo",
+        "trettio", "fyrtio", "femtio", "sextio", "sjuttio", "åttio", "nittio", "hundra", "tusen",
+        "miljon", "miljoner", "miljard", "halv", "halva", "kvart",
+    }
+)
+_SV_KEEP_REPEATED: frozenset[str] = frozenset({"ja", "nej", "nä", "jo", "hej", "bra", "mycket", "så", "att", "det"})
 
 # Spelled-out number words, so a spoken "four four two" is never collapsed as a repeat.
 NUMBER_WORDS: frozenset[str] = frozenset(
@@ -41,6 +58,14 @@ _FILLER_RE = re.compile(
     r"(?P<pre>,\s*)?(?<![\w'-])(?:" + "|".join(sorted(FILLER_SOUNDS)) + r")(?![\w'-])(?P<post>\s*,)?",
     re.IGNORECASE,
 )
+_SV_FILLER_RE = re.compile(
+    r"(?P<pre>,\s*)?(?<![\w'-])(?:" + "|".join(sorted(SWEDISH_FILLER_SOUNDS)) + r")(?![\w'-])(?P<post>\s*,)?",
+    re.IGNORECASE,
+)
+_SV_WORDS = "|".join(sorted(SWEDISH_FILLER_WORDS))
+_SV_FILLER_BETWEEN_COMMAS_RE = re.compile(r",\s*(?:" + _SV_WORDS + r")\s*,", re.IGNORECASE)
+_SV_FILLER_OPENING_RE = re.compile(r"(^|[.?!]\s+)(?:" + _SV_WORDS + r")\s*,\s*", re.IGNORECASE)
+_SV_SENTENCE_START_RE = re.compile(r"([.?!][\"')\]]*\s+)([a-zåäöéü])")
 _WORD_CHAR_RE = re.compile(r"\w")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,.;:?!])")
 _REPEATED_COMMA_RE = re.compile(r",(?:\s*,)+")
@@ -53,21 +78,26 @@ _DIGITS_RE = re.compile(r"^\d+(?:[.,:]\d+)*(?:st|nd|rd|th)?$", re.IGNORECASE)
 _PHRASE_END = ".?!;:"
 
 
-def light_clean(raw: str) -> str:
+def light_clean(raw: str, language: str = "en") -> str:
     """`raw` with only safe, deterministic fixes applied.
 
     In order: collapse whitespace, remove filler sounds (with an adjacent comma), collapse an
     immediately repeated word or two-word phrase, capitalize sentence starts, and add a final
     period to texts of three or more words. Returns "" only when the input is empty or holds
-    nothing but filler sounds."""
+    nothing but filler sounds. language="sv" uses the Swedish fillers, number words and
+    repeats instead, and capitalizes å, ä and ö too."""
     text = " ".join(raw.split())
     if not text:
         return ""
-    without_fillers = _remove_fillers(text)
+    swedish = language == "sv"
+    without_fillers = _remove_swedish_fillers(text) if swedish else _remove_fillers(text)
     if not _WORD_CHAR_RE.search(without_fillers):
         # Only fillers (and punctuation) were spoken: nothing to type. Input without any word
         # characters at all is returned untouched instead.
         return "" if _WORD_CHAR_RE.search(text) else text
+    if swedish:
+        text = _collapse_repeats(without_fillers, _SV_KEEP_REPEATED, _SV_NUMBER_WORDS)
+        return _fix_capitalization_and_end(text, _SV_SENTENCE_START_RE)
     text = _collapse_repeats(without_fillers)
     return _fix_capitalization_and_end(text)
 
@@ -89,8 +119,23 @@ def _remove_fillers(text: str) -> str:
     return text.strip()
 
 
-def _is_number(word: str) -> bool:
-    return bool(_DIGITS_RE.match(word)) or word in NUMBER_WORDS
+def _remove_swedish_fillers(text: str) -> str:
+    text = _SV_FILLER_RE.sub(_filler_replacement, text)
+    text = _SV_FILLER_BETWEEN_COMMAS_RE.sub(",", text)
+    text = _SV_FILLER_OPENING_RE.sub(lambda m: m.group(1), text)
+    return _remove_fillers_tidy(text)
+
+
+def _remove_fillers_tidy(text: str) -> str:
+    text = " ".join(text.split())
+    text = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", text)
+    text = _REPEATED_COMMA_RE.sub(",", text)
+    text = _LEADING_PUNCT_RE.sub("", text)
+    return text.strip()
+
+
+def _is_number(word: str, numbers: frozenset[str] = NUMBER_WORDS) -> bool:
+    return bool(_DIGITS_RE.match(word)) or word in numbers
 
 
 def _key(token: str) -> str:
@@ -102,19 +147,20 @@ def _ends_phrase(token: str) -> bool:
     return token.rstrip("\"')]")[-1:] in _PHRASE_END
 
 
-def _can_collapse(first: list[str], second: list[str]) -> bool:
+def _can_collapse(first: list[str], second: list[str], keep: frozenset[str] = _KEEP_REPEATED,
+                  numbers: frozenset[str] = NUMBER_WORDS) -> bool:
     """Is `second` an accidental repeat of `first`?"""
     keys = [_key(t) for t in first]
     if not all(keys) or keys != [_key(t) for t in second]:
         return False
     if any(_ends_phrase(t) for t in first):
         return False
-    if any(_is_number(k) for k in keys):
+    if any(_is_number(k, numbers) for k in keys):
         return False
-    return not (len(keys) == 1 and keys[0] in _KEEP_REPEATED)
+    return not (len(keys) == 1 and keys[0] in keep)
 
 
-def _collapse_repeats(text: str) -> str:
+def _collapse_repeats(text: str, keep: frozenset[str] = _KEEP_REPEATED, numbers: frozenset[str] = NUMBER_WORDS) -> str:
     """Collapse "the the" and "we should we should" to one copy. The first copy keeps its
     casing and takes the trailing punctuation of the second, so "the, the main" becomes
     "the main"."""
@@ -129,7 +175,7 @@ def _collapse_repeats(text: str) -> str:
             for size in (2, 1):
                 first = tokens[i : i + size]
                 second = tokens[i + size : i + 2 * size]
-                if len(second) == size and _can_collapse(first, second):
+                if len(second) == size and _can_collapse(first, second, keep, numbers):
                     out.extend([*first[:-1], _with_trailing_punct(first[-1], second[-1])])
                     i += 2 * size
                     collapsed = changed = True
@@ -271,13 +317,13 @@ def format_lists(text: str) -> str:
     return "\n".join(out)
 
 
-def _fix_capitalization_and_end(text: str) -> str:
+def _fix_capitalization_and_end(text: str, sentence_start: re.Pattern[str] = _SENTENCE_START_RE) -> str:
     """Capitalize the first letter and letters after ". ? !"; end with a period."""
     for index, char in enumerate(text):
         if char.isalpha():
             text = text[:index] + char.upper() + text[index + 1 :]
             break
-    text = _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), text)
+    text = sentence_start.sub(lambda m: m.group(1) + m.group(2).upper(), text)
     if len(text.split()) >= 3 and not _TERMINAL_RE.search(text):
         text = text.rstrip(",;: ") + "."
     return text

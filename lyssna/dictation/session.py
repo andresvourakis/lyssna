@@ -376,7 +376,8 @@ class DictationSession:
             self._notice(COPIED)
             return
         self._set_if(epoch, state="idle")
-        if self.watcher is not None and self.auto_learn():
+        # Learning is tuned for English (its word list and sounds); Swedish dictations teach nothing.
+        if self.watcher is not None and self.auto_learn() and result.source != "rules:swedish":
             self.watcher.watch(result.text)
 
     def _failed(self, samples: np.ndarray, message: str, retry: _Retry | None) -> None:

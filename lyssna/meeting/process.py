@@ -13,6 +13,9 @@ speakers; a mixed recording is separated as a whole and has no "me".
    model dictation uses, with word times. Its lock is taken for one piece at a time, so a
    dictation during processing waits a second or two at most. One piece at a time also keeps
    memory near what dictation itself uses.
+   With a language beside English added (lyssna.languages), each piece first goes past the
+   language helper, and a Swedish piece is transcribed by KB-Whisper instead (LanguageRecognizer);
+   it has no word times, so its words are spread over the piece by their length.
 4. The merge (lyssna.meeting.merge): every word to a speaker by its own time, speaker changes
    snapped to sentence ends, "Me" and the others interleaved, long paragraphs broken.
 
@@ -25,7 +28,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,7 +54,7 @@ UNREADABLE = "The meeting's recording could not be read."
 NOTHING = "The meeting's recording is missing."
 FAILED = "The transcript could not be made."
 
-__all__ = ["Cancelled", "Outcome", "ParakeetRecognizer", "ProcessError", "process", "run"]
+__all__ = ["Cancelled", "LanguageRecognizer", "Outcome", "ParakeetRecognizer", "ProcessError", "process", "run"]
 
 
 class ProcessError(Exception):
@@ -95,6 +98,53 @@ class ParakeetRecognizer:
         with parakeet._run_lock:
             result = self._timed.recognize(np.asarray(samples, dtype=np.float32), sample_rate=SAMPLE_RATE)
         return list(result.tokens or ()), [float(t) for t in (result.timestamps or ())]
+
+
+MIN_DETECT_SECONDS = 1.0  # a shorter piece is too little to tell the language by: it stays English
+
+
+def spread(text: str, seconds: float) -> tuple[list[str], list[float]]:
+    """Tokens and times for a text without word times: each word (with its leading space, as
+    Parakeet's tokens have) starts where its share of the letters says, over `seconds`."""
+    words = text.split()
+    total = sum(len(w) + 1 for w in words) or 1
+    tokens, times, at = [], [], 0
+    for w in words:
+        tokens.append(" " + w)
+        times.append(seconds * at / total)
+        at += len(w) + 1
+    return tokens, times
+
+
+class LanguageRecognizer:
+    """Around the English recognizer: each piece goes past the language helper first, and one
+    heard as Swedish goes to KB-Whisper (lyssna.dictation.route). `detect` and `swedish` are for
+    tests."""
+
+    def __init__(self, english: Callable[[np.ndarray], tuple[list[str], list[float]]], among: Sequence[str],
+                 detect=None, swedish=None):
+        self.english = english
+        self.among = list(among)
+        self.detect = detect
+        self.swedish = swedish
+
+    def check(self) -> None:
+        if isinstance(self.english, ParakeetRecognizer):
+            self.english.check()
+
+    def __call__(self, samples: np.ndarray) -> tuple[list[str], list[float]]:
+        from ..dictation import route
+        from ..dictation.transcribers.base import TranscriberError
+
+        seconds = len(samples) / SAMPLE_RATE
+        if seconds < MIN_DETECT_SECONDS or route.spoken_language(samples, self.among, self.detect) != "sv":
+            return self.english(samples)
+        engine = self.swedish or route._swedish()
+        try:
+            text = engine.transcribe(np.asarray(samples, dtype=np.float32), "sv", ())
+        except TranscriberError as e:
+            raise ProcessError(str(e) or FAILED) from e
+        return spread(text, seconds)
 
 
 def speaker_models_present() -> bool:
@@ -211,7 +261,7 @@ def run(*, me: Path | None = None, others: Path | None = None, mixed: Path | Non
     if mic is None and room is None:
         raise ProcessError(NOTHING)
     recognizer = recognizer or ParakeetRecognizer()
-    if isinstance(recognizer, ParakeetRecognizer):
+    if isinstance(recognizer, (ParakeetRecognizer, LanguageRecognizer)):
         recognizer.check()
     own_models = models is None
     if own_models:
@@ -322,13 +372,17 @@ def _rename(turns: list[dict], words: list[merge.Word]) -> dict[str, str]:
 
 
 def process(meeting_dir: Path, *, model: ModelSet | None = None, progress: Callable[[float], None] | None = None,
-            cancel: Callable[[], bool] | None = None, recognizer=None, models: speakers.Models | None = None) -> list[dict]:
+            cancel: Callable[[], bool] | None = None, recognizer=None, models: speakers.Models | None = None,
+            among: Sequence[str] = ()) -> list[dict]:
     """The turns of the meeting in `meeting_dir`: from its mixed recording if it has one, else
-    from its two tracks. `model` is the Parakeet version to use (v2 unless given). Raises
-    ProcessError or Cancelled."""
+    from its two tracks. `model` is the Parakeet version to use (v2 unless given). `among` are
+    the languages to tell apart piece by piece (empty: English only, as before languages).
+    Raises ProcessError or Cancelled."""
     folder = Path(meeting_dir)
     if recognizer is None:
         recognizer = ParakeetRecognizer(model)
+    if len(among) > 1:
+        recognizer = LanguageRecognizer(recognizer, among)
     if (folder / MIXED_FILE).is_file():
         return run(mixed=folder / MIXED_FILE, recognizer=recognizer, models=models, progress=progress,
                    cancel=cancel).turns

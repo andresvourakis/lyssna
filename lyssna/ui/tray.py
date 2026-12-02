@@ -54,11 +54,13 @@ from ..menu import (
     THEME_TITLE,
     THEME_TITLES,
     MenuState,
+    add_language_title,
     cleanup_title,
     dictation_title,
     download_line,
     engine_row_label,
     key_name,
+    languages_title,
     local_only_title,
     meeting_can_start,
     meeting_line,
@@ -72,6 +74,7 @@ from ..menu import (
     separators_shown,
     theme_title,
     visibility,
+    voice_row_label,
 )
 from ..player import SPEEDS, Status
 from ..providers import REGISTRY, allowed
@@ -97,6 +100,15 @@ CREDITS_PT = 11       # the About panel's credits, as show_about in lyssna/legac
 
 
 # -- pure helpers ------------------------------------------------------------------------------
+
+
+def _optional_languages() -> dict:
+    """The languages that can be added (lyssna.languages.OPTIONAL), by code; none without the registry."""
+    try:
+        from .. import languages
+    except ImportError:
+        return {}
+    return dict(getattr(languages, "OPTIONAL", {}) or {})
 
 
 def warning_title() -> str:
@@ -287,6 +299,7 @@ class Tray:
         self.on_setup_dictation: Callable[[str], None] = lambda engine: None  # ...at its dictation keys
         self.on_history: Callable[[], None] = lambda: None
         self.on_meetings: Callable[[], None] = lambda: None  # opens the Meetings window; set by the app
+        self.on_languages: Callable[[], None] = lambda: None  # opens Setup on its Languages view; set by the app
         self.on_auto_hide: Callable[[bool], None] = lambda on: None
         self.on_wave: Callable[[bool], None] = lambda on: None
         self.on_hide_indicator: Callable[[bool], None] = lambda on: None  # the pill's meeting capsule; set by the app
@@ -314,8 +327,9 @@ class Tray:
         self.tray.setToolTip(tooltip_text(""))
         self._refresh_checks()
         self.menu.aboutToShow.connect(self._tick)  # never shows a stale row
+        self.menu.aboutToShow.connect(self._refresh_languages)  # a download may have ended since
         # Native headers go on the native items, which exist once a menu has opened.
-        for menu in (self.menu, self.provider_menu, self.transcription_menu, self.cleanup_menu):
+        for menu in (self.menu, self.provider_menu, self.transcription_menu, self.cleanup_menu, self.voice_menu):
             menu.aboutToShow.connect(self._mark_headers)
         self._unsubscribe = theme.on_scheme_change(self._scheme_changed)
         # The saved keys are read in the background at launch; until then the menu shows
@@ -410,6 +424,11 @@ class Tray:
         self.voice_items: list[QAction] = []
         for voice, text in dict(v for cls in REGISTRY.values() for v in cls.voices).items():
             self.voice_items.append(self._action(self.voice_menu, text, lambda v=voice: self._set_voice(v), checkable=True))
+        # Under a "Swedish" header, the voices Swedish text is read with, only while Swedish is
+        # added (built by _refresh_voices when that list changes).
+        self.swedish_rows: list[QAction] = []
+        self.swedish_items: dict[str, QAction] = {}
+        self._swedish_list: tuple = ()
 
         self.provider_menu = self._submenu(m, "Voice Provider")
         self.provider_items = self._add_engines(self.provider_menu, REGISTRY, lambda cls: not cls.sends_text_off_device,
@@ -478,6 +497,7 @@ class Tray:
         self.item_whats_new = self._action(m, whatsnew.menu_title(__version__), self._open_whats_new)
         self.item_usage = self._action(m, "No usage this month")
         self._build_theme(m)
+        self._build_languages(m)
         self._build_settings(m)
         self.item_setup = self._action(m, "Setup…", lambda: self.on_setup(None))
         self.item_about = self._action(m, "About Lyssna", show_about)
@@ -495,6 +515,40 @@ class Tray:
                             for name, title in THEME_TITLES.items()}
         for name, item in self.theme_items.items():
             self._set_swatch(item, name)
+
+    def _build_languages(self, m: QMenu) -> None:
+        """Languages, in Theme's style: English with its check, then each language that can be
+        added, checked once it is ready, else "Add Swedish…", which opens Setup on its Languages
+        view (the download starts there, never from the menu)."""
+        self.languages_menu = lm = self._submenu(m, languages_title([]))
+        self.item_english = self._action(lm, "English", lambda: self._refresh_languages(), checkable=True)
+        self.language_items: dict[str, QAction] = {}
+        for code, lang in _optional_languages().items():
+            self.language_items[code] = self._action(lm, add_language_title(lang.name), lambda: self.on_languages(),
+                                                     checkable=True)
+        observers = getattr(self.ctl, "language_observers", None)
+        if isinstance(observers, list):
+            observers.append(lambda _code: on_main(self._refresh_languages))
+
+    def _ready_languages(self) -> list[str]:
+        """The names of the added languages that are ready, in the registry's order."""
+        state = getattr(self.ctl, "language_state", None)
+        if not callable(state):
+            return []
+        langs = _optional_languages()
+        return [langs[code].name for code in self.language_items if getattr(state(code), "status", "") == "ready"]
+
+    def _refresh_languages(self) -> None:
+        """The submenu's title and rows, from the controller's language states."""
+        ready = self._ready_languages()
+        self.languages_menu.setTitle(languages_title(ready))
+        self.item_english.setChecked(True)
+        langs = _optional_languages()
+        for code, item in self.language_items.items():
+            name = langs[code].name
+            on = name in ready
+            item.setText(name if on else add_language_title(name))
+            item.setChecked(on)
 
     def _build_settings(self, m: QMenu) -> None:
         self.settings_menu = s = self._submenu(m, "Settings")
@@ -625,6 +679,15 @@ class Tray:
     def _set_voice(self, name: str) -> None:
         self.ctl.set_voice(name)
         self._refresh_checks()
+
+    def _set_swedish_voice(self, name: str) -> None:
+        self.ctl.set_swedish_voice(name)
+        self._refresh_checks()
+
+    def _swedish_voices(self) -> list[tuple[str, str]]:
+        """The Swedish voices to list: empty while Swedish is not added (or this controller has none)."""
+        fn = getattr(self.ctl, "swedish_voices", None)
+        return list((fn() if callable(fn) else None) or [])
 
     def _toggle_button(self) -> None:
         self.ctl.set_selection_button(not self.ctl.selection_button_enabled)
@@ -792,6 +855,7 @@ class Tray:
         self._refresh_voices()
         self._refresh_settings()
         self._refresh_theme()
+        self._refresh_languages()
         self._apply_visibility()
 
     def _refresh_speed(self) -> None:
@@ -874,6 +938,23 @@ class Tray:
             vid = next((v for v, text in voices.items() if text == item.text()), None)
             item.setChecked(vid is not None and vid == voice)
             item.setVisible(vid is not None)  # hidden: belongs to another provider's list
+        swedish = tuple((vid, voice_row_label(text, "Swedish")) for vid, text in self._swedish_voices())
+        if swedish != self._swedish_list:
+            for row in self.swedish_rows:
+                self.voice_menu.removeAction(row)
+            self.swedish_rows, self.swedish_items = [], {}
+            if swedish:
+                self.swedish_rows.append(self.voice_menu.addSeparator())
+                self.swedish_rows.append(self._header(self.voice_menu, "Swedish"))
+                for vid, text in swedish:
+                    item = self._action(self.voice_menu, text, lambda v=vid: self._set_swedish_voice(v), checkable=True)
+                    self.swedish_items[vid] = item
+                    self.swedish_rows.append(item)
+            self._swedish_list = swedish
+        if swedish:
+            current = self.ctl.swedish_voice()
+            for vid, item in self.swedish_items.items():
+                item.setChecked(vid == current)
 
     def _refresh_settings(self) -> None:
         self.item_button.setChecked(self.ctl.selection_button_enabled)
@@ -906,7 +987,8 @@ class Tray:
         if usage_line and self.item_usage.text() != usage_line:
             self.item_usage.setText(usage_line)
         state = MenuState(player=self.ctl.status.state, downloading=self._downloading, message=self.ctl.message,
-                          has_voices=bool(self.ctl.voices()), usage_line=usage_line, local_only=self.ctl.local_only(),
+                          has_voices=bool(self.ctl.voices()) or bool(self._swedish_list), usage_line=usage_line,
+                          local_only=self.ctl.local_only(),
                           dictation=self.ctl.dictation.state, whats_new=self.whats_new_pending,
                           support=support.enabled(), meeting=self.ctl.meeting_status.state,
                           calls=self.ctl.calls_available())
@@ -1007,6 +1089,14 @@ class _PreviewController:
         self._managed = state.get("managed", False)
         self._keys = set(state.get("keys", ()))
         self._usage = state.get("usage", "")
+        self._swedish = state.get("swedish", ())
+        self._languages = dict(state.get("languages", {}))  # code -> status
+        self.language_observers: list = []
+
+    def language_state(self, code: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(status=self._languages.get(code, "absent"), fraction=0.0, error="")
 
     def subscribe_keys(self, fn) -> None:
         pass
@@ -1077,6 +1167,13 @@ class _PreviewController:
         from .layout.tokens import resolve_theme
 
         return resolve_theme(name)
+
+    def swedish_voices(self):
+        """The Swedish voices, while the preview has Swedish added."""
+        return list(self._swedish)
+
+    def swedish_voice(self) -> str:
+        return self._swedish[0][0] if self._swedish else ""
 
     def __getattr__(self, name):  # every action: does nothing in a preview
         if name.startswith(("set_", "speak_", "toggle_", "dictation_", "remove_", "notify", "toast", "stop", "next", "prev",
@@ -1227,7 +1324,8 @@ def _preview_tray(open_menu: str = "", warning: bool = False, style: str = "", *
     menus = [tray.menu, *{"provider": [tray.provider_menu], "settings": [tray.settings_menu],
                           "keys": [tray.settings_menu, tray.key_menu], "speed": [tray.speed_menu],
                           "voice": [tray.voice_menu], "transcription": [tray.transcription_menu],
-                          "cleanup": [tray.cleanup_menu], "theme": [tray.theme_menu]}.get(open_menu, [])]
+                          "cleanup": [tray.cleanup_menu], "theme": [tray.theme_menu],
+                          "languages": [tray.languages_menu]}.get(open_menu, [])]
     stage = QWidget()
     if style == "mac":
         status = _StatusStrip(tray.title or "(the icon alone)", True, stage)
@@ -1309,6 +1407,14 @@ PREVIEWS = {
     "tray.menu.settings": lambda: _preview_tray("settings", keys=("cartesia",), usage="This month: 2k characters, about $0.10"),
     "tray.menu.keys": lambda: _preview_tray("keys", keys=("cartesia",)),
     "tray.menu.theme": lambda: _preview_tray("theme"),
+    "tray.menu.settings.mac": lambda: _preview_tray("settings", style="mac"),
+    "tray.menu.settings.windows": lambda: _preview_tray("settings", style="windows"),
+    "tray.menu.voice.swedish": lambda: _preview_tray("voice", swedish=(("F1", "Female · Swedish"), ("M1", "Male · Swedish")),
+                                                     languages={"sv": "ready"}),
+    "tray.menu.languages.mac": lambda: _preview_tray("languages", style="mac"),
+    "tray.menu.languages.windows": lambda: _preview_tray("languages", style="windows"),
+    "tray.menu.languages.ready.mac": lambda: _preview_tray("languages", style="mac", languages={"sv": "ready"}),
+    "tray.menu.languages.ready.windows": lambda: _preview_tray("languages", style="windows", languages={"sv": "ready"}),
     "tray.menu.theme.windows": lambda: _preview_tray("theme", style="windows"),
     "tray.menu.managed": lambda: _preview_tray("settings", managed=True),
     "tray.menu.warning.mac": lambda: _preview_tray(style="mac", warning=True, whats_new=True, support=True),

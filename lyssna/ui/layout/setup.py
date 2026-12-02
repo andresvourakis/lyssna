@@ -55,6 +55,41 @@ DICTATION_KEY_ENGINES = tuple(name for name, _ in DICTATION_KEYS)
 # The tabs, in the order the switch shows them.
 LISTEN, DICTATE, MEETINGS = "listen", "dictate", "meetings"
 
+# The Languages view: not a tab (a language works in all three), so it opens from the Languages
+# button in the window's top right corner and from the menu, and has its own way back to the tabs.
+LANGUAGES_TITLE = "Languages"
+LANGUAGES_SUBTITLE = "Lyssna works in English. Add another language below."
+ENGLISH_DOES = "Dictation, meeting notes and read aloud."
+LANG_BUTTON_H = 24.0     # the Languages button: a compact secondary pill
+LANG_BUTTON_PAD = 10.0   # its edge to the globe, and the chevron to its edge
+LANG_ICON = 12.0         # the globe's point size
+LANG_CHEVRON = 8.0       # the chevron's point size
+LANG_GAP = 5.0           # the globe to the words, and the words to the chevron
+# The voice's licence asks for its use rules to be shown where the voice is downloaded.
+VOICE_NOTICES = {
+    "sv": ("The Swedish voice is Supertonic by Supertone. Its licence does not allow some uses.",
+           "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE"),
+}
+VOICE_RULES = "Read the rules"
+
+
+def language_does(name: str) -> str:
+    """What adding a language gives: "Dictation, meeting notes and read aloud in Swedish."."""
+    return f"Dictation, meeting notes and read aloud in {name}."
+
+
+def language_size(mb: int) -> str:
+    """"One download of about 650 MB." (about 1.2 GB from a thousand MB up); nothing for an unknown size."""
+    if mb <= 0:
+        return ""
+    return f"One download of {_size_text(int(mb) * 1_000_000)}."
+
+
+def languages_label(names: list[str]) -> str:
+    """The languages Lyssna understands now, for the Languages button and the menu: "English",
+    "English, Swedish" (the ready ones only)."""
+    return ", ".join(["English", *names])
+
 
 # -- the switch's wording, kept free of AppKit so it is tested on its own -----------------
 

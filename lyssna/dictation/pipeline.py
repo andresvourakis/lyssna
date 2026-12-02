@@ -11,6 +11,11 @@
 5. the vocabulary corrects the result once more (a model may change a term's casing), and the
    terms it contains are counted.
 
+With a language beside English added and downloaded (lyssna.languages), step 1 first asks a
+small helper which language was spoken (lyssna.dictation.route): English runs exactly as above;
+Swedish is transcribed by KB-Whisper and then gets the Swedish rules only (no cleanup model, no
+list layout, no vocabulary corrections, which are tuned for English).
+
 Local-only mode is enforced here as well as in the menus: an engine that would send audio or
 text off this Mac is never called while it is on, whoever asked for it. The log gets one line
 per dictation with durations, word counts, engine names and the guard code; never text."""
@@ -23,9 +28,9 @@ import time
 from collections.abc import Callable
 
 from .. import config as config_mod
-from .. import policy
+from .. import languages, policy
 from ..providers.base import error_summary
-from . import cleaners, transcribers
+from . import cleaners, route, transcribers
 from .cleaners import guard, rules
 from .cleaners.base import Cleaner
 from .transcribers.base import SAMPLE_RATE, Transcriber, TranscriberError
@@ -76,8 +81,11 @@ class DictationPipeline:
 
     def __init__(self, cfg: dict | Callable[[], dict] | None = None, *, vocabulary: Vocabulary | None = None,
                  transcriber: str | Transcriber | None = None, cleaner: str | Cleaner | None = None,
-                 cleanup: bool | None = None):
+                 cleanup: bool | None = None, swedish: Transcriber | None = None,
+                 detect: route.Detector | None = None):
         self._cfg = cfg
+        self._swedish = swedish  # tests pass fakes for the Swedish engine and the language helper
+        self._detect = detect
         self._vocabulary = vocabulary
         self._transcriber = transcriber
         self._cleaner = cleaner
@@ -127,7 +135,10 @@ class DictationPipeline:
         """Called when a recording starts: let the engines start loading. Returns at once."""
         try:
             cfg = self.config()
-            self.transcriber(cfg).warm_up()
+            transcriber = self.transcriber(cfg)
+            transcriber.warm_up()
+            if route.listening_for(cfg, transcriber):
+                (self._swedish or route._swedish()).warm_up()
             cleaner = self.cleaner(cfg)
             if cleaner is not None:
                 cleaner.warm_up()
@@ -158,13 +169,21 @@ class DictationPipeline:
 
         if is_silent(audio):
             return result("", "", "empty")
+        among = route.listening_for(cfg, transcriber)
 
         vocab = self.vocabulary
         language = str(_dictation(cfg).get("language") or "en")
         hints = vocab.hints() if transcriber.supports_hints else []
         t = time.monotonic()
+        spoken = languages.ENGLISH
         try:
-            raw = transcriber.transcribe(audio, language, hints)
+            if among:
+                raw, spoken, used = route.transcribe(audio, transcriber, among, language=language, hints=hints,
+                                                     detect=self._detect, swedish=self._swedish)
+                if used != transcriber.name:
+                    transcriber = self._swedish or route._swedish()
+            else:
+                raw = transcriber.transcribe(audio, language, hints)
         except TranscriberError as e:
             log.warning("dictation failed in %s: %s", transcriber.name, error_summary(e))
             raise DictationError(str(e), retryable=True) from e
@@ -174,6 +193,12 @@ class DictationPipeline:
         timings["transcribe"] = round(time.monotonic() - t, 3)
         if not raw.strip():
             return result("", raw, "empty")
+
+        if spoken == languages.SWEDISH:
+            cleaner_name = cleaners.RULES
+            final = rules.light_clean(raw, language=languages.SWEDISH)
+            vocab.used(final)
+            return result(final, raw, "rules:swedish")
 
         text = vocab.correct(raw)
         terms = vocab.terms()
