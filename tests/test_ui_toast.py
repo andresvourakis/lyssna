@@ -104,7 +104,7 @@ def test_a_bottom_pill_keeps_it_above_the_pill(toast):
     pill = (600.0, SCREEN_H - 500.0 - 12.0 - 34.0, 118.0, 34.0)  # Mac-style: its top 12 below Qt y 500
     toast.present(Notice("Copied"), anchor=(pill, "bottom"))
     x, y, w, _ = toast.frame()
-    assert y == 500.0 - TOAST_H and abs((x + w / 2) - VF[2] / 2) <= 1  # centred on the screen, not the pill
+    assert y == 500.0 - TOAST_H and abs((x + w / 2) - (600.0 + 118.0 / 2)) <= 1  # centred on the pill
     toast.present(Notice("Copied"), anchor=((600.0, SCREEN_H - 676.0, 118.0, 4.0), "bottom"))  # a low pill: no change
     assert toast.frame()[1] == VF[3] - BOTTOM - TOAST_H
 
@@ -143,10 +143,39 @@ def test_toast_origin_without_a_pill_sits_at_the_bottom_centre():
     assert toast_origin(MAC_VF, 301) == (round(1139 / 2), 25 + BOTTOM)  # whole points
 
 
-def test_toast_origin_above_a_bottom_pill_at_the_screen_centre():
+def test_toast_origin_above_a_bottom_pill_centred_on_the_pill():
     pill = (600, 31, 118, 34)  # the dictate capsule, off centre on the bottom edge
-    assert toast_origin(MAC_VF, 300, (pill, "bottom")) == (570, 31 + 34 + TOAST_GAP)
-    assert toast_origin(MAC_VF, 300, ((600, 25, 118, 4), "bottom")) == (570, 25 + BOTTOM)
+    assert toast_origin(MAC_VF, 300, (pill, "bottom")) == (600 + 59 - 150, 31 + 34 + TOAST_GAP)
+    assert toast_origin(MAC_VF, 300, ((600, 25, 118, 4), "bottom")) == (509, 25 + BOTTOM)  # a low pill: no lower than BOTTOM
+    assert toast_origin(MAC_VF, 301, (pill, "bottom"))[0] == round(600 + 59 - 150.5)  # whole points
+
+
+def test_toast_origin_above_a_bottom_pill_near_a_corner_stays_on_screen():
+    assert toast_origin(MAC_VF, 300, ((20, 25, 64, 26), "bottom")) == (0, 25 + 26 + TOAST_GAP)
+    assert toast_origin(MAC_VF, 300, ((1370, 25, 64, 26), "bottom"))[0] == 1440 - 300
+
+
+def test_toast_origin_above_the_card_centred_on_it():
+    card = (500, 300, 400, 156)
+    assert toast_origin(MAC_VF, 300, (card, "")) == (550, 300 + 156 + TOAST_GAP)
+
+
+def test_toast_origin_below_the_card_with_no_room_above():
+    card = (1000, 900 - 156 - 10, 400, 156)  # its top 10 below the top of the visible frame
+    assert toast_origin(MAC_VF, 300, (card, "")) == (1050, 900 - 156 - 10 - TOAST_GAP - TOAST_H)
+    assert toast_origin(MAC_VF, 300, ((1300, 500, 400, 156), ""))[0] == 1440 - 300  # kept inside
+
+
+@pytest.mark.parametrize("anchor", [
+    ((0, 400, 26, 64), "left"), ((1414, 400, 26, 64), "right"), ((700, 25, 64, 26), "bottom"),
+    ((10, 380, 34, 120), "left"), ((1396, 380, 34, 120), "right"), ((660, 35, 120, 34), "bottom"),
+    ((500, 300, 400, 156), ""), ((500, 734, 400, 156), ""),
+])
+def test_toast_origin_never_overlaps_the_anchor(anchor):
+    (px, py, pw, ph), _edge = anchor
+    x, y = toast_origin(MAC_VF, 300, anchor)
+    apart = x + 300 <= px or px + pw <= x or y + TOAST_H <= py or py + ph <= y
+    assert apart
 
 
 def test_toast_origin_beside_a_side_pill_and_on_screen():

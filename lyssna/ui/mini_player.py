@@ -222,6 +222,14 @@ def _same_frame(a, b, tolerance: float = 1.0) -> bool:
     return all(abs(p - q) <= tolerance for p, q in zip(coords.as_rect(a), coords.as_rect(b), strict=True))
 
 
+def _union(a, b) -> coords.Rect:
+    """The smallest rect (x, y, w, h) holding both frames."""
+    ax, ay, aw, ah = coords.as_rect(a)
+    bx, by, bw, bh = coords.as_rect(b)
+    x, y = min(ax, bx), min(ay, by)
+    return x, y, max(ax + aw, bx + bw) - x, max(ay + ah, by + bh) - y
+
+
 # -- the pieces of the card and the docked forms ---------------------------------------------------
 
 
@@ -2244,11 +2252,25 @@ class MiniPlayer(FloatingPanel):
 
     def toast_anchor(self) -> tuple[coords.Rect, str] | None:
         """What a toast sits beside (layout/toast.py toast_origin): the pill's frame (x, y, w, h,
-        Mac-style: y up) and the edge it is docked on, while it is on screen on an edge; else None."""
-        edge = self.form_edge()
-        if not self.visible() or not edge:
+        Mac-style: y up) and the edge it is on, "" for the reading card; None with no pill. The
+        squiggle or the meeting capsule tucked away by auto-hide counts at the spot it comes out
+        at, on the screen under the mouse (where it would come out, and where the toast goes).
+        The frame covers what the form opens into on hover (the menu, the docked pill), so a
+        toast placed beside the closed form is clear of the open one too."""
+        edge, rest_anchor = self.form_edge(), self._rest_anchor
+        if self.form in RESTING and self._tucked:
+            edge, fy = dictation_spot(self.layout, self.dictation_layout)
+            resting = self._resting_frame(_vf(_screen_under_mouse()), edge, fy)
+            frame, rest_anchor = coords.as_rect(resting), anchor_of(resting, edge)
+        elif self.visible():
+            frame = self.frame_mac()
+        else:
             return None
-        return self.frame_mac(), edge
+        if self.form in IDLE_FORMS:
+            frame = _union(frame, docked_frame(edge, *rest_anchor, self.menu_length(), MENU_W, DOCK_GAP))
+        elif self.form in ("sliver", "pill"):
+            frame = _union(frame, self._docked_frame(pill_len(is_flat(self.dock)), DOCK_W, DOCK_GAP))
+        return frame, edge
 
     # -- tooltip pill ------------------------------------------------------------------
 
@@ -2500,7 +2522,84 @@ class _ThemeSheet(QWidget):
         p.end()
 
 
+class _ToastScene(QWidget):
+    """A small screen with the player in one form and a toast where Toast.present puts it beside
+    that form (toast_anchor, toast_origin). The player is laid out on this fake screen, Mac-style
+    (y up from its bottom), then both panels are drawn at their frames."""
+
+    W, H = 760.0, 440.0
+    TEXT, ACTION = "Call in Zoom. Record it?", "Record"
+
+    def __init__(self, setup: Callable[[MiniPlayer], None]):
+        super().__init__()
+        from .layout.toast import TOAST_H, toast_origin
+        from .toast import Toast
+
+        vf = (0.0, 0.0, self.W, self.H)
+        kept = {name: globals()[name] for name in ("_vf", "_screen_at", "_screen_under_mouse")}
+        globals().update(_vf=lambda screen=None: vf, _screen_at=lambda x, y: None, _screen_under_mouse=lambda: None)
+        try:
+            mp = MiniPlayer()
+            mp.auto_hide = False
+            mp.voices_fn = lambda: ([("heart", "Heart")], "heart")
+            setup(mp)
+            if mp._scale_anim is not None:
+                mp._cancel_anim()
+            player, anchor, margin = mp.frame_mac(), mp.toast_anchor(), mp.margin
+        finally:
+            globals().update(kept)
+        toast = Toast()
+        width = toast.layout(self.TEXT, self.ACTION)
+        x, y = toast_origin(vf, width, anchor)
+        toast.set_frame((0, 0, width, TOAST_H))
+        toast.set_alpha(1.0)
+        self.pictures = [(_snapshot(mp.panel), player, margin), (_snapshot(toast.panel), (x, y, width, TOAST_H), toast.margin)]
+        self.setFixedSize(round(self.W), round(self.H))
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.fillRect(self.rect(), theme.surface())
+        p.setPen(theme.hairline())
+        p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+        for img, (x, y, _w, h), m in self.pictures:
+            p.drawImage(QPointF(x - m, self.H - y - h - m), img)
+        p.end()
+
+
+def _menu_open(edge: str, frac: float = -1.0):
+    def setup(mp: MiniPlayer) -> None:
+        mp.dictation_layout = {"dock": edge, "y": frac}
+        mp.show_idle()
+        mp._open_menu()
+        mp._cancel_anim()
+        mp._set_scale(1.0, animate=False)
+    return setup
+
+
+def _resting(edge: str, frac: float = -1.0):
+    def setup(mp: MiniPlayer) -> None:
+        mp.dictation_layout = {"dock": edge, "y": frac}
+        mp.show_idle()
+    return setup
+
+
+def _card_at(fx: float, fy: float):
+    def setup(mp: MiniPlayer) -> None:
+        mp.layout = {"dock": "", "x": fx, "y": fy}
+        mp._update(_reading())
+    return setup
+
+
 PREVIEWS = {
+    "toast.beside-left": lambda: _ToastScene(_resting("left", 0.6)),
+    "toast.beside-left-menu": lambda: _ToastScene(_menu_open("left", 0.6)),
+    "toast.beside-right": lambda: _ToastScene(_resting("right", 0.3)),
+    "toast.beside-right-meeting": lambda: _ToastScene(_meeting("right")),
+    "toast.beside-bottom": lambda: _ToastScene(_resting("bottom", 0.2)),
+    "toast.beside-bottom-menu": lambda: _ToastScene(_menu_open("bottom", 0.2)),
+    "toast.beside-card": lambda: _ToastScene(_card_at(0.7, 0.3)),
+    "toast.beside-card-top": lambda: _ToastScene(_card_at(0.3, 1.0)),
     "themes": _ThemeSheet,
     "player.card": lambda: _preview(lambda mp: mp._update(_reading())),
     "player.card-paused": lambda: _preview(lambda mp: mp._update(_reading("paused"))),

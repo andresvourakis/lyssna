@@ -1323,16 +1323,99 @@ def test_toast_anchor_is_a_bottom_dictation(dictating):
 # -- toasts --------------------------------------------------------------------------------------
 
 
-def test_toast_anchor_is_the_pill_and_its_edge(pill):
+def holds(outer, inner, tolerance=1.0) -> bool:
+    """Does `outer` hold `inner`, up to the rounding of window positions to whole pixels?"""
+    ox, oy, ow, oh = outer
+    ix, iy, iw, ih = inner
+    t = tolerance
+    return ox - t <= ix and oy - t <= iy and ix + iw <= ox + ow + t and iy + ih <= oy + oh + t
+
+
+def apart(a, b) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay
+
+
+def toast_at(p, width=300.0):
+    """The toast's frame (Mac-style) as Toast.present places it beside the player."""
+    from lyssna.ui.layout.toast import TOAST_H, toast_origin
+
+    x, y = toast_origin(VF, width, p.toast_anchor())
+    return (x, y, width, TOAST_H)
+
+
+@pytest.mark.parametrize(("edge", "y"), [("left", -1.0), ("right", -1.0), ("bottom", -1.0), ("bottom", 0.1),
+                                         ("right", 0.95)])
+def test_a_toast_beside_the_squiggle_clears_it_and_the_menu_it_opens_into(pill, edge, y):
     assert pill.toast_anchor() is None  # not on screen
-    pill.show_idle()  # right edge
-    assert pill.toast_anchor() == (frame(pill), "right")
-    pill.dictation_layout = {"dock": "left", "y": -1.0}
+    pill.dictation_layout = {"dock": edge, "y": y}
     pill.show_idle()
-    assert pill.toast_anchor() == (frame(pill), "left")
-    pill.dictation_layout = {"dock": "bottom", "y": -1.0}
+    rest = frame(pill)
+    (anchor, side) = pill.toast_anchor()
+    toast = toast_at(pill)
+    pill._open_menu()
+    settle(pill)
+    menu = frame(pill)
+    assert side == edge and holds(anchor, rest) and holds(anchor, menu)
+    assert apart(toast, rest) and apart(toast, menu)
+    assert pill.toast_anchor() == (anchor, edge)  # the same spot with the menu open
+    tx, ty, tw, th = toast
+    if edge == "bottom":  # above it, centred on the squiggle, not on the screen
+        assert ty >= menu[1] + menu[3] and abs(tx + tw / 2 - (rest[0] + rest[2] / 2)) <= 1
+    else:  # beside it on the inner side, centred on it
+        assert (tx >= menu[0] + menu[2]) if edge == "left" else (tx + tw <= menu[0])
+        assert abs(ty + th / 2 - (rest[1] + rest[3] / 2)) <= 1
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+def test_a_toast_beside_the_sliver_clears_the_pill_it_opens_into(clocked, edge):
+    p = clocked
+    p.layout = {"dock": edge, "x": 0.0, "y": 0.3}
+    p._update(playing())
+    sliver = frame(p)
+    anchor, side = p.toast_anchor()
+    toast = toast_at(p)
+    p.mouse_entered()
+    settle(p)
+    assert p.form == "pill"
+    assert side == edge and holds(anchor, sliver) and holds(anchor, frame(p))
+    assert apart(toast, sliver) and apart(toast, frame(p))
+
+
+def test_a_toast_goes_above_the_reading_card(pill):
+    pill._update(playing())  # bottom right by default
+    assert pill.form == "card" and pill.toast_anchor() == (frame(pill), "")
+    x, y, w, h = frame(pill)
+    toast = toast_at(pill)
+    assert apart(toast, frame(pill)) and toast[1] >= y + h and abs(toast[0] + toast[2] / 2 - (x + w / 2)) <= 1
+
+
+def test_a_toast_goes_below_a_card_with_no_room_above(pill):
+    pill._update(playing())
+    pill.set_frame_mac((300.0, VF[1] + VF[3] - pill.height - 4, pill.width, pill.height))
+    card = frame(pill)
+    toast = toast_at(pill)
+    assert apart(toast, card) and toast[1] + toast[3] <= card[1]
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+def test_a_toast_goes_where_the_tucked_squiggle_comes_out(hiding, edge):
+    p = hiding
+    p.dictation_layout = {"dock": edge, "y": 0.7}
+    p.show_idle()
+    out = p.toast_anchor()
+    at(p, 100.0)
+    at(p, 100.0 + LINGER_SECS)
+    settle(p)
+    assert p._tucked and p.shown == []  # off screen
+    assert p.toast_anchor() == out  # the spot it slides out at, not the bottom centre
+
+
+def test_with_nothing_on_screen_the_toast_has_no_anchor(pill):
+    pill.idle_pill = False
     pill.show_idle()
-    assert pill.toast_anchor() == (frame(pill), "bottom")
+    assert pill.toast_anchor() is None
 
 
 # -- the sliver ----------------------------------------------------------------------------------

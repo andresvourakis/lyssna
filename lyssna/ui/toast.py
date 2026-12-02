@@ -2,9 +2,9 @@
 Tip in legacy/ui/toast.py.
 
 Toast: a one-line notice beside the pill ("Transcript cancelled" with Undo, "Copied. Press
-Ctrl+V to paste", permission and download messages, errors): above it when the pill is on the
-bottom edge (at the bottom centre of the screen), on its inner side when it is docked on a side,
-at the bottom centre with no pill on screen. At most one action pill; it fades in, stays a few
+Ctrl+V to paste", permission and download messages, errors): above it, centred on it, when the
+pill is on the bottom edge, on its inner side when it is docked on a side, above (or below) the
+reading card, at the bottom centre with no pill on screen. At most one action pill; it fades in, stays a few
 seconds and fades out, and a new notice replaces the one on screen (in place when both carry
 the same key, so a download's percentage counts up without flickering). Text that does not fit
 is cut at the end, with the whole of it as the tooltip.

@@ -274,12 +274,14 @@ class LyssnaApp:
         self.ctl.push_to_talk = ptt
 
     def _present_toast(self, notice: Notice) -> None:
-        """On the screen the pill is on, else the one under the mouse; beside the pill when it
-        is docked on an edge (above it on the bottom edge)."""
+        """On the screen the pill is on, else the one under the mouse; beside the pill wherever
+        it is (above it on the bottom edge, above or below the reading card), or beside the spot
+        a squiggle tucked away by auto-hide comes out at (toast_anchor)."""
         screen, anchor = None, None
-        if self.mini_player and self.mini_player.visible():
-            screen = self.mini_player.panel.screen()
+        if self.mini_player:
             anchor = self.mini_player.toast_anchor()
+            if self.mini_player.visible():
+                screen = self.mini_player.panel.screen()
         self.toast.present(notice, screen, anchor)
 
     def _meeting_option(self, key: str) -> bool:

@@ -30,20 +30,26 @@ def toast_width(text_w: float, action_w: float) -> float:
 def toast_origin(vf: tuple[float, float, float, float], width: float,
                  anchor: tuple[tuple[float, float, float, float], str] | None = None) -> tuple[float, float]:
     """Where a toast `width` wide goes in the visible frame vf (x, y, w, h). `anchor` is the
-    pill's frame (x, y, w, h) and the edge it is on, or None with no pill on screen. With no
-    pill, and with the pill on the bottom edge, at the bottom centre of the screen, kept
-    TOAST_GAP above a bottom pill. Beside a pill docked on a side: TOAST_GAP from it on the
-    inner side, centred on it, kept inside vf."""
+    pill's frame (x, y, w, h) and the edge it is on ("" for the reading card, which floats),
+    or None with no pill on screen. With no pill, at the bottom centre of the screen. Beside a
+    pill docked on a side: TOAST_GAP from it on the inner side, centred on it. Above a pill on
+    the bottom edge: TOAST_GAP above it (and no lower than BOTTOM), centred on the pill. Above
+    the card: TOAST_GAP above it, centred on it, or TOAST_GAP below it when there is no room
+    above. Always kept inside vf."""
     vx, vy, vw, vh = vf
-    x = round(vx + (vw - width) / 2)
-    y = vy + BOTTOM
     if anchor is None:
-        return x, y
+        return round(vx + (vw - width) / 2), vy + BOTTOM
     (px, py, pw, ph), edge = anchor
-    if edge == "bottom":
-        return x, max(y, py + ph + TOAST_GAP)
-    x = px + pw + TOAST_GAP if edge == "left" else px - TOAST_GAP - width
-    y = py + (ph - TOAST_H) / 2
+    if edge in ("left", "right"):
+        x = px + pw + TOAST_GAP if edge == "left" else px - TOAST_GAP - width
+        y = py + (ph - TOAST_H) / 2
+    else:
+        x = px + (pw - width) / 2
+        y = py + ph + TOAST_GAP
+        if edge == "bottom":
+            y = max(y, vy + BOTTOM)
+        elif y + TOAST_H > vy + vh:  # the card, with no room above it
+            y = py - TOAST_GAP - TOAST_H
     x = min(max(x, vx), vx + vw - width)
     y = min(max(y, vy), vy + vh - TOAST_H)
     return round(x), round(y)

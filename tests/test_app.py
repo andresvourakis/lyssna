@@ -304,6 +304,19 @@ def test_a_toast_is_presented_beside_the_player(lyssna, monkeypatch):
     assert shown == [("Hello", lyssna.mini_player.panel.screen(), anchor)]
 
 
+def test_a_toast_goes_where_the_tucked_squiggle_comes_out(lyssna, monkeypatch):
+    """Auto-hide has the squiggle off screen: the toast still goes beside its spot, on the screen
+    under the mouse (where it comes out), not at the bottom centre."""
+    shown = []
+    monkeypatch.setattr(lyssna.toast, "present", lambda notice, screen=None, anchor=None: shown.append((screen, anchor)))
+    monkeypatch.setattr(lyssna.mini_player, "visible", lambda: False)
+    anchor = ((1414.0, 400.0, 26.0, 64.0), "right")
+    monkeypatch.setattr(lyssna.mini_player, "toast_anchor", lambda: anchor)
+    lyssna.ctl.toast(Notice("Call in Zoom. Record it?"))
+    pump(lambda: shown)
+    assert shown == [(None, anchor)]
+
+
 def test_the_control_channel_gets_ui_and_quit(lyssna, monkeypatch):
     assert set(lyssna.ctl.extensions) == {"ui", "quit"}
     assert lyssna.server.started == 1 and lyssna.server.dispatch == lyssna.ctl.dispatch

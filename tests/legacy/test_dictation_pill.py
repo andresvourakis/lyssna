@@ -319,10 +319,10 @@ def test_toast_without_a_pill_sits_at_the_bottom_centre():
     assert toast_origin(VF, 301) == (round(1139 / 2), 25 + BOTTOM)  # whole points
 
 
-def test_toast_sits_above_a_bottom_pill_at_the_screen_centre():
+def test_toast_sits_above_a_bottom_pill_centred_on_it():
     pill = (600, 31, 118, 34)  # the dictate capsule, off centre on the bottom edge
-    assert toast_origin(VF, 300, (pill, "bottom")) == (570, 31 + 34 + TOAST_GAP)
-    assert toast_origin(VF, 300, ((600, 25, 118, 4), "bottom")) == (570, 25 + BOTTOM)  # a low pill: its own spot
+    assert toast_origin(VF, 300, (pill, "bottom")) == (509, 31 + 34 + TOAST_GAP)
+    assert toast_origin(VF, 300, ((600, 25, 118, 4), "bottom")) == (509, 25 + BOTTOM)  # a low pill: its own spot
 
 
 def test_toast_origin_beside_a_side_pill():
