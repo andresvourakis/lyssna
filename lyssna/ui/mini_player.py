@@ -1573,14 +1573,19 @@ class MiniPlayer(FloatingPanel):
         self._remember()  # the new dock and position stick either way
 
     def clicked(self) -> None:
+        """A click that hit no button. On the squiggle it opens the menu; on the docked reading
+        forms it opens the card. On every other form (the meeting capsule, whose stop disc is its
+        own button, the dictation capsule, the menu, the card) it does nothing: the dock left over
+        from a reading must not turn them into the reading card."""
         if self.form == "rest":
             self._open_menu()  # a click on the squiggle opens the menu too (hover usually has)
-        elif self.dock:
+        elif self.form in ("sliver", "pill"):
             self.expand()
 
     def expand(self) -> None:
-        """Chevron or click: open the card next to where the docked player sits."""
-        if not self.dock:
+        """Chevron or click: open the card next to where the docked player sits. Only from the
+        docked reading forms."""
+        if not self.dock or self.form not in ("sliver", "pill"):
             return
         (x, y), (w, h) = docked_frame(self.dock, *self._anchor, self.width if is_flat(self.dock) else self.height,
                                       self.height if is_flat(self.dock) else self.width, DOCK_GAP)

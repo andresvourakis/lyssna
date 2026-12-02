@@ -1711,6 +1711,74 @@ def test_hovering_changes_nothing_in_the_capsule(meeting_pill, edge):
     assert p.form == "meeting" and frame(p) == before and p.meeting.body.geometry() == body
 
 
+def after_a_docked_reading(p, edge="right"):
+    """A reading docked on `edge` played and ended: the dock is left over (it is where the next
+    reading docks), with nothing of the reading on screen."""
+    p.layout = {"dock": edge, "x": 0.0, "y": 0.5}
+    p._update(playing())
+    assert p.form == "sliver"
+    p._update(Status())
+    assert p.dock == edge and p._status is None
+
+
+@pytest.mark.parametrize("edge", ["left", "right", "bottom"])
+@pytest.mark.parametrize("state", ["recording", "processing"])
+def test_a_click_on_the_meeting_capsule_never_opens_the_reading_card(clocked, edge, state):
+    p = clocked
+    after_a_docked_reading(p, edge)
+    p._set_meeting(meeting(state))
+    assert p.form == "meeting"
+    before = frame(p)
+    p.clicked()
+    p.expand()  # the chevron's way in too
+    settle(p)
+    assert p.form == "meeting" and p.content is p.meeting and frame(p) == before
+    assert "card" not in p.shown and p.dock == edge  # the next reading still docks there
+    assert not [f for f in p.fired if f[0] == "layout"]
+
+
+def test_a_click_on_the_dictation_capsule_or_the_menu_never_opens_the_reading_card(clocked):
+    p = clocked
+    after_a_docked_reading(p)
+    p.show_idle()
+    p._open_menu()
+    settle(p)
+    p.clicked()
+    assert p.form == "menu"
+    p._set_dictation("recording")
+    p.clicked()
+    assert p.form == "dictate" and "card" not in p.shown
+
+
+def test_the_meeting_capsule_drags_as_itself_after_a_docked_reading(clocked):
+    p = clocked
+    after_a_docked_reading(p)
+    p._set_meeting(meeting())
+    p.drag_began()
+    move(p, 600, 400)
+    p.drag_moved_mac(620, 420)
+    p.drag_ended_mac(620, 420)
+    settle(p)
+    assert p.form == "meeting" and "card" not in p.shown and "sliver" not in p.shown[-1:]
+    p.mouse_entered()
+    p.clicked()
+    assert p.form == "meeting"
+
+
+def test_a_reading_ending_while_a_meeting_records_goes_back_to_the_capsule(clocked):
+    p = clocked
+    p._set_meeting(meeting())
+    p.layout = {"dock": "right", "x": 0.0, "y": 0.5}
+    p._update(playing())
+    assert p.form == "sliver"  # the reading takes the window while it plays
+    p.clicked()
+    assert p.form == "card"
+    p._update(Status())
+    assert p.form == "meeting"
+    p.clicked()
+    assert p.form == "meeting"
+
+
 def test_the_stop_disc_is_a_click_and_the_wave_a_drag(meeting_pill):
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QMouseEvent
