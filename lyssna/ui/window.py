@@ -29,7 +29,7 @@ from .layout.setup import SCREEN_GAP
 from .layout.tokens import CREAM, INK
 from .layout.window import LIFTED, open_at
 from .mark import MarkView, draw_mark
-from .widgets import Color, button_focus, resolve
+from .widgets import Color, button_focus, hide_focus_rects, resolve
 
 log = logging.getLogger("lyssna.ui.window")
 
@@ -445,7 +445,15 @@ class LyssnaWindow(QWidget):
 
     def showEvent(self, ev) -> None:
         host.window.set_dark_title_bar(self, theme.is_dark())
+        hide_focus_rects(self)  # every widget built so far: the app draws its own focus rings
         super().showEvent(ev)
+
+    def focus_nothing(self) -> None:
+        """Open with nothing visibly focused: the window itself holds the keyboard, so Qt does
+        not hand it to the first button when the window comes forward (which would draw that
+        button's focus ring). Tab then goes to the first control, ring and all, and keys the
+        window answers (Return, Escape) still reach it."""
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # -- size and place ----------------------------------------------------------------------
 

@@ -68,3 +68,18 @@ def test_previews_build(qapp):
         assert w.height() > 0
         w.deleteLater()
     QCoreApplication.processEvents()
+
+
+def test_it_opens_with_nothing_focused_and_no_system_focus_box(win):
+    import time
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    win.show()
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end and QApplication.activeWindow() is not win:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+    assert win.focusWidget() is win
+    assert not any(c.testAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect) for c in (win, *win.findChildren(QWidget)))

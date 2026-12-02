@@ -977,6 +977,27 @@ def test_enter_is_done_except_in_a_key_field(make, ctl, monkeypatch):
     assert w.isHidden()  # anywhere else, Enter is Done
 
 
+@pytest.mark.parametrize("system", ["mac", "pc"])
+def test_it_opens_with_nothing_focused_and_no_system_focus_box(make, system):
+    """Done does not take the keyboard on open (no ring round it), no widget lets the Mac draw
+    its own blue box, Return is still Done and Tab still reaches the controls."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QWidget
+
+    w = make(system)
+    w.show()
+    pump(lambda: QApplication.activeWindow() is w, 0.5)
+    assert w.focusWidget() is w and not w.done.hasFocus()
+    assert not any(c.testAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect) for c in (w, *w.findChildren(QWidget)))
+    w.focusNextChild()
+    assert w.focusWidget() not in (w, None)  # Tab moves onto a control
+    w.setFocus()
+    QApplication.sendEvent(w, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+    assert w.isHidden()  # Return is Done
+    w._timer.stop()
+
+
 def test_old_wording_is_gone():
     from pathlib import Path
 

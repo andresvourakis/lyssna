@@ -55,6 +55,7 @@ class WhatsNewWindow(LyssnaWindow):
     def show(self) -> None:
         self.prepare()
         self.show_centered(UPPER)  # a little above the middle, by the Mac window's own rule
+        self.focus_nothing()
 
     def prepare(self) -> None:
         """Build the window if needed, without putting it on screen."""

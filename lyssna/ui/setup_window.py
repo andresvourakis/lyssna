@@ -841,7 +841,7 @@ class SetupWindow(LyssnaWindow):
             self.key_field.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             self.scroll_area.verticalScrollBar().setValue(0)
-            self.done.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.focus_nothing()  # Done stays unringed; Return is still Done (keyPressEvent)
         self._timer.start()
 
     def prepare(self, engine: str | None = None, dictation: str | None = None, opening: bool = True) -> None:
@@ -2176,6 +2176,27 @@ def _preview(ctl: _FakeController, *, system: str = "pc", tab: str = LISTEN, eng
 
 _DONE = {"ready": True, "mic": "granted", "models": True}  # every step done on both tabs
 
+
+def _opened(system: str) -> QWidget:
+    """The window as show() opens it (on Listen, every step done), the event loop run until it
+    is the active window, so the picture shows what has the keyboard on open: nothing, and no
+    ring round Done."""
+    import time
+
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
+
+    w = _preview(_FakeController(**_DONE), system=system)
+    w.prepare = lambda *a, **k: None  # already prepared against the fake controller
+    w.show()
+    w._timer.stop()
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and QApplication.activeWindow() is not w:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    QCoreApplication.processEvents()
+    return w
+
 PREVIEWS = {
     # Listen on a PC: no permission step
     "setup.download": lambda: _preview(_FakeController()),
@@ -2188,6 +2209,9 @@ PREVIEWS = {
                                         message=("Saved. Lyssna now reads with OpenAI TTS.", "good")),
     "setup.local-only": lambda: _preview(_FakeController(ready=True, local_only=True)),
     "setup.shortcuts-warning": lambda: _preview(_FakeController(ready=True), taps_ok=False),
+    # As it opens: nothing has the keyboard, so no ring round Done
+    "setup.opened-mac": lambda: _opened("mac"),
+    "setup.opened-pc": lambda: _opened("pc"),
     # Listen on a Mac: the permission step in each of its states
     "setup.mac.not-allowed": lambda: _preview(_FakeController(), system="mac", trusted=False),
     "setup.mac.relaunch": lambda: _preview(_FakeController(ready=True), system="mac", taps_ok=False),

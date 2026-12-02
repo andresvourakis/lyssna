@@ -115,3 +115,20 @@ def test_the_reminder_lines_up(consent):
     assert rules.CONSENT_BOX_TO_BUTTONS > rules.CONSENT_BODY_TO_CAPTION > rules.CONSENT_TITLE_TO_BODY
     assert consent.start_button.y() == box.y() + box.height() + rules.CONSENT_BOX_TO_BUTTONS
     assert consent.width() <= 460
+
+def test_it_opens_with_nothing_focused_and_no_system_focus_box(consent):
+    """Start Recording does not take the keyboard on open (no ring round it), and no widget lets
+    the Mac draw its own blue box. Return still starts (test_return_starts)."""
+    import time
+
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QWidget
+
+    consent.present(lambda: None)
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end and QApplication.activeWindow() is not consent:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+    assert consent.focusWidget() is consent and not consent.start_button.hasFocus()
+    assert not any(c.testAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect)
+                   for c in (consent, *consent.findChildren(QWidget)))

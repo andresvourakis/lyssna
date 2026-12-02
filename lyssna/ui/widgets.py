@@ -36,6 +36,15 @@ def button_focus() -> Qt.FocusPolicy:
     return Qt.FocusPolicy.StrongFocus if host.CLICK_TAKES_FOCUS else Qt.FocusPolicy.TabFocus
 
 
+def hide_focus_rects(root: QWidget) -> None:
+    """Turn off the system's own focus rectangle (the Mac's blue box round a focused button,
+    field or list) on `root` and every widget inside it. Lyssna's widgets draw their own focus
+    ring when Tab reaches them; the system's box is square and sits wrong on rounded shapes.
+    Windows draws no such box, so there it changes nothing."""
+    for w in (root, *root.findChildren(QWidget)):
+        w.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
+
+
 Color = QColor | Callable[[], QColor] | None
 
 GLOW_IN, GLOW_OUT = 0.14, 0.22  # seconds the hover glow takes to fade in and out
@@ -295,6 +304,7 @@ class PillButton(QPushButton):
         self.primary = primary
         self.setFont(theme.ui_font(13, "medium" if primary else "regular"))
         self.setFocusPolicy(button_focus() if focusable else Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)  # it draws its own ring
         self.setCursor(Qt.CursorShape.ArrowCursor)
         if clicked is not None:
             self.clicked.connect(lambda _checked=False: clicked())

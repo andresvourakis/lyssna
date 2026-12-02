@@ -193,7 +193,7 @@ class ConsentWindow(LyssnaWindow):
         self._on_start = on_start
         self.message_box.set_button(CONSENT_COPY, "doc.on.doc")
         self.show_centered(UPPER)
-        self.start_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.focus_nothing()  # Start Recording stays unringed; Return still starts (keyPressEvent)
 
     # -- actions ---------------------------------------------------------------------------------
 
