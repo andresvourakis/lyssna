@@ -174,3 +174,27 @@ TIMING = {"short": "sv02", "long": "sv40", "short_en": "en02", "long_en": "en15"
 
 assert len(SV) == 50 and len(EN) == 20
 assert sum(k == "clean" for _, k, _, _ in SV) == 10
+
+# Speed test only (speed_cleanup.py): a 60-word and a 250-word Swedish dictation in the same style.
+SPEED_SV60 = (
+    "eh hej alla jag ville bara säga att mötet med kunden i morgon är flyttat till klockan två i stället för "
+    "klockan tio så ni hinner förbereda presentationen ordentligt eh Lisa tar med sig de nya siffrorna från "
+    "försäljningen och jag ordnar med fika om någon inte kan vara med så säg till mig senast i kväll tack"
+)
+SPEED_SV250 = (
+    "okej eh då kör vi en sammanfattning av veckan för hela teamet först det viktigaste vi har äntligen fått "
+    "klart avtalet med leverantören i Göteborg och det betyder att leveranserna kan börja redan i januari i "
+    "stället för i mars som vi först trodde det är riktigt bra nyheter för hela projektet sen när det gäller "
+    "rekryteringen så har vi haft intervjuer med fyra kandidater till tjänsten som utvecklare och två av dem "
+    "går vidare till nästa steg Anna och Erik håller i de intervjuerna nästa vecka eh vi har också haft en del "
+    "problem med servrarna i början av veckan vilket gjorde att kunderna inte kunde logga in på ungefär tre "
+    "timmar på tisdagen vi har gått igenom vad som hände och det berodde på en uppdatering som inte testades "
+    "ordentligt innan den gick ut så från och med nu ska alla uppdateringar testas i en separat miljö först "
+    "Johan skriver ihop en kort rutin för det budgeten ser fortfarande bra ut vi har använt ungefär sjuttio "
+    "procent av årets pengar och det är helt i linje med planen men vi behöver vara lite försiktiga med "
+    "konsultkostnaderna under december eftersom de har ökat de senaste månaderna nästa vecka är det också "
+    "julfika på fredag eftermiddag klockan tre i stora konferensrummet och alla är välkomna även de som jobbar "
+    "hemifrån kan gärna komma in om de har möjlighet till sist vill jag tacka alla för ett riktigt bra jobb "
+    "under hösten det har varit mycket att göra men ni har verkligen ställt upp hör av er om ni har frågor "
+    "eller funderingar så hörs vi på måndag ha en skön helg"
+)

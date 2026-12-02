@@ -64,6 +64,43 @@ def main() -> None:
         print(f"| {s['signal']} | {s['strict_sv_flagged']} | {nat} | {rule or ''} |")
     print()
     print(det["cost"])
+    speed_table()
+
+
+SPEED_LABELS = {
+    "baseline": "Baseline, as in the earlier runs (fixed prompt cached)",
+    "no-prefix-cache": "Without the fixed-prompt cache",
+    "batch-2048": "Batch size 2048",
+    "flash-off": "Flash attention off",
+    "kv-q8": "8-bit KV cache",
+    "own-pld-n3-k16": "Copy ahead, own loop, 16 guesses, full-state checkpoint",
+    "own-pld-n3-k16-partial": "Copy ahead, own loop, 16 guesses",
+    "own-pld-n2-k8-partial": "Copy ahead, own loop, 8 guesses",
+    "own-pld-n2-k4-partial": "Copy ahead, own loop, 4 guesses (best)",
+    "own-pld-n2-k3-partial": "Copy ahead, own loop, 3 guesses",
+    "own-pld-n2-k2-partial": "Copy ahead, own loop, 2 guesses",
+    "own-pld-n1-k4-partial": "Copy ahead, own loop, 4 guesses, 1-token match",
+    "pld-n2-k10": "Copy ahead, llama-cpp-python's built-in, 10 guesses",
+    "pld-n3-k20": "Copy ahead, llama-cpp-python's built-in, 20 guesses",
+}
+
+
+def speed_table() -> None:
+    try:
+        rows = load("speed_summary.json")
+    except FileNotFoundError:
+        return
+    print()
+    print("| Model | Variant | sv 15 words | sv 58 | sv 121 | sv 271 | en 16 | en 120 | Outputs identical (of 70) "
+          "| Memory loaded |")
+    print("|" + "---|" * 10)
+    for r in rows:
+        t = r["timing"]
+        same = "yes" if not r["differ"] else f"no, {len(r['differ'])} differ ({', '.join(r['differ'])})"
+        name = "Qwen3.5 4B" if r["model"] == "qwen4b" else "S1-mini"
+        print(f"| {name} | {SPEED_LABELS.get(r['variant'], r['variant'])} | "
+              + " | ".join(f"{t[k]['total']:.2f}" for k in ("sv15", "sv58", "sv121", "sv271", "en16", "en120"))
+              + f" | {same} | {r['resident_gb']:.1f} GB |")
 
 
 if __name__ == "__main__":

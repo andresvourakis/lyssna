@@ -89,7 +89,8 @@ def get(key: str) -> None:
     size = lfs["size"]
     if size > MAX_FILE:
         raise SystemExit(f"{key}: {size / 1e9:.2f} GB is over the 2.5 GB limit")
-    if new_model_bytes() + size > MAX_ON_DISK:
+    # --allow-both: the speed test keeps Qwen3.5 4B next to the 2B (its draft model), agreed for that test.
+    if new_model_bytes() + size > MAX_ON_DISK and "--allow-both" not in sys.argv:
         raise SystemExit(f"{key}: would put {(new_model_bytes() + size) / 1e9:.2f} GB of candidates on disk; "
                          "delete one first")
     print(f"downloading {key} ({size / 1e9:.2f} GB)", flush=True)
