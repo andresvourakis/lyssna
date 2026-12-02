@@ -1722,9 +1722,12 @@ class MiniPlayer(FloatingPanel):
         self.scrub.set_fraction(frac)
         for kit in self._kits.values():
             kit["dock_scrub"].set_fraction(frac)
-        voice = st.provider.split("·")[-1].strip() if st.provider else ""
+        voices, current = self._voices()
+        # The initial of the voice reading now: its name in the voice list ("Heart", "Female"),
+        # else the last part of the engine's description.
+        voice = dict(voices).get(current, "") or (st.provider.split("·")[-1].strip() if st.provider else "")
         self.badge.set_letter((voice[:1] or "S").upper())
-        pickable = bool(self._voices()[0])
+        pickable = bool(voices)
         self.badge.set_pickable(pickable)
         badge_tip = "Change voice" if pickable else st.provider
         if badge_tip != self._badge_tip:

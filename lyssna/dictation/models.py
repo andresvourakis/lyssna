@@ -62,6 +62,33 @@ class ModelSet:
         was checked, so existence is enough."""
         return all(self.path(f.name).is_file() for f in self.files)
 
+    def delete_files(self) -> int:
+        """Delete the files this set lists (each with its partial `.part`), and nothing else, then
+        its folder if that is left empty. Only inside models_dir(). Returns the bytes freed."""
+        root = models_dir().resolve()
+        directory = self.directory.resolve()
+        if root not in directory.parents:
+            log.warning("not deleting %s: outside %s", directory, root)
+            return 0
+        freed = 0
+        for f in self.files:
+            dest = directory / f.name
+            for p in (dest, dest.with_name(dest.name + ".part")):
+                try:
+                    size = p.stat().st_size
+                    p.unlink()
+                    freed += size
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    log.warning("could not delete %s: %s", p.name, e)
+        try:
+            directory.rmdir()  # only when nothing else is left in it
+        except OSError:
+            pass
+        log.info("deleted the %s files (%d bytes)", self.name, freed)
+        return freed
+
     def credit(self) -> str:
         """The name to show in the UI and in notices, e.g. "S1-mini by Superwhisper"."""
         return f"{self.label} by {self.maker}"

@@ -1009,7 +1009,9 @@ class Tray:
             self._apply_visibility()
 
     def _voice_title(self) -> str:
-        label = dict(self.ctl.voices()).get(self.ctl.current_voice(), self.ctl.current_voice())
+        fn = getattr(self.ctl, "reading_voices", None)  # the Swedish voice while Swedish is read
+        voices, current = fn() if fn is not None else (self.ctl.voices(), self.ctl.current_voice())
+        label = dict(voices).get(current, current)
         return f"Voice: {label.split(' · ')[0]}"
 
     def _provider_title(self) -> str:

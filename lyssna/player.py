@@ -241,6 +241,11 @@ class Reader:
     def is_active(self) -> bool:
         return self._session is not None
 
+    def reading_provider(self) -> Provider | None:
+        """The engine reading now (playing, paused or loading); None when nothing is read."""
+        s = self._session
+        return s.provider if s is not None and not s.stop.is_set() else None
+
     # ----- internals ---------------------------------------------------------
 
     def _start(self, session: Session) -> None:
@@ -300,6 +305,9 @@ class Reader:
         def unfetched(k: int) -> bool:
             return k not in claimed and k not in session.audio and k not in session.errors
 
+        def unfinished(k: int) -> bool:
+            return k not in session.audio and k not in session.errors
+
         def worker() -> None:
             while not session.stop.is_set():
                 with session.cond:
@@ -313,6 +321,12 @@ class Reader:
                         session.cond.wait(0.25)
                         continue
                     if i > session.index + PREFETCH_AHEAD:
+                        session.cond.wait(0.25)
+                        continue
+                    if i > session.index and session.index in claimed and unfinished(session.index):
+                        # The sentence needed now is being made: let it have the computer to
+                        # itself (the local voices make one sentence at a time anyway, and the
+                        # first one also loads the model), so it is never the last to arrive.
                         session.cond.wait(0.25)
                         continue
                     claimed.add(i)

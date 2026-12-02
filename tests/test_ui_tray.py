@@ -267,6 +267,13 @@ def test_supported_languages_sits_under_theme_and_opens_setup_on_languages(tray)
     assert opened == [True]
 
 
+def test_voice_row_names_the_swedish_voice_while_swedish_is_read(tray, monkeypatch):
+    monkeypatch.setattr(tray.ctl, "reading_voices", lambda: ([("F1", "Female"), ("M1", "Male")], "M1"))
+    assert tray._voice_title() == "Voice: Male"
+    monkeypatch.setattr(tray.ctl, "reading_voices", lambda: (tray.ctl.voices(), tray.ctl.current_voice()))
+    assert tray._voice_title() == "Voice: Heart"
+
+
 def test_swedish_voices_show_under_their_header_only_while_swedish_is_added(tray, monkeypatch):
     assert "Swedish" not in rows(tray.voice_menu)
     picked = []

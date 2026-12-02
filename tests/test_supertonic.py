@@ -8,6 +8,7 @@ import io
 import json
 import re
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -111,7 +112,7 @@ def test_pieces_keep_sentences_whole():
 
 class FakeSession:
     def __init__(self, path):
-        self.kind = path.rsplit("/", 1)[-1].removesuffix(".onnx")
+        self.kind = Path(path).stem
         self.calls = []
 
     def run(self, _outputs, feeds):
@@ -281,3 +282,143 @@ def test_swedish_voices_only_once_swedish_is_added(ctl):
 
 def test_get_provider_is_unchanged_for_the_chosen_engine(ctl):
     assert get_provider("kokoro", ctl.cfg).name == "kokoro"
+
+
+# -- the voice the player shows follows the reading ------------------------------------------
+
+
+class ReadingWith:
+    """Stands in for the reader: reading with `provider` (None = nothing is read)."""
+
+    def __init__(self, provider=None):
+        self.provider = provider
+        self.restarts = 0
+        self.status = type("S", (), {"provider": provider.describe() if provider else ""})()
+
+    def reading_provider(self):
+        return self.provider
+
+    def is_active(self):
+        return self.provider is not None
+
+    def restart_from_current(self):
+        self.restarts += 1
+
+    def __getattr__(self, name):  # stop, set_speed, ... when the controller shuts down
+        return lambda *args, **kwargs: None
+
+
+def test_swedish_reading_shows_and_switches_the_swedish_voices(ctl):
+    config.update(**{"languages.added": ["sv"]})
+    ctl.reload_config()
+    ctl.reader = ReadingWith(SupertonicProvider({}, lang="sv"))
+    assert ctl.reading_language() == "sv"
+    assert ctl.reading_voices() == ([("F1", "Female"), ("M1", "Male")], "F1")
+    ctl.set_reading_voice("M1")
+    assert config.load()["supertonic"]["voice"] == "M1" and ctl.reader.restarts == 1
+    assert config.load()["kokoro"]["voice"] == "af_heart"  # the English voice is untouched
+    assert ctl.reading_voices()[1] == "M1"
+
+
+def test_english_reading_shows_the_engines_voices(ctl):
+    ctl.reader = ReadingWith(get_provider("kokoro", ctl.cfg))
+    assert ctl.reading_language() == ""
+    assert ctl.reading_voices() == (ctl.voices(), "af_heart")
+    ctl.set_reading_voice("af_bella")
+    assert config.load()["kokoro"]["voice"] == "af_bella"
+
+
+def test_the_voice_returns_to_the_engines_when_the_swedish_reading_ends(ctl):
+    ctl.reader = ReadingWith(SupertonicProvider({}, lang="sv"))
+    assert ctl.reading_voices()[1] == "F1"
+    ctl.reader = ReadingWith(None)
+    assert ctl.reading_language() == "" and ctl.reading_voices() == (ctl.voices(), "af_heart")
+
+
+def test_the_reader_names_the_engine_reading_now():
+    from lyssna.player import Session
+
+    r = Reader(lambda: None)
+    assert r.reading_provider() is None
+    p = SupertonicProvider({})
+    r._session = Session(chunks=["Hej."], provider=p)
+    assert r.reading_provider() is p
+    r._session.stop.set()
+    assert r.reading_provider() is None
+
+
+def test_describe_ends_with_the_voice_name():
+    assert SupertonicProvider({"voice": "M1"}).describe().endswith(" · Male")
+
+
+# -- warming the Swedish voice ---------------------------------------------------------------
+
+
+def test_warm_loads_once_swedish_is_ready(ctl, monkeypatch):
+    fake_model_files()
+    monkeypatch.setattr(supertonic, "_make_engine", lambda: supertonic.Engine(open_session=FakeSession))
+    assert ctl.warm_swedish_voice(delay=0) is False  # not added
+    config.update(**{"languages.added": ["sv"]})
+    ctl.reload_config()
+    assert ctl.warm_swedish_voice(delay=0) is False  # added, but the speech models are not here
+    swedish_ready()
+    fake_model_files()
+    assert supertonic.warm() is True and supertonic._engine is not None
+
+
+def test_warm_never_raises_without_the_files():
+    assert supertonic.warm() is False
+
+
+# -- the first sentence is made alone --------------------------------------------------------
+
+
+def test_the_sentence_needed_now_is_made_before_any_other():
+    import threading
+    import time
+
+    from lyssna.cache import AudioCache
+    from lyssna.providers.base import Audio
+
+    events = []
+
+    class Slow:
+        name = "slow"
+        price_per_million = 0.0
+
+        def cache_key(self):
+            return "slow"
+
+        def describe(self):
+            return "Slow · Voice"
+
+        def synthesize(self, text):
+            events.append(("start", text))
+            time.sleep(0.15 if text.startswith("One") else 0.01)
+            events.append(("end", text))
+            return Audio(b"", "wav")
+
+    done = threading.Event()
+
+    class Silent:
+        def play(self): pass
+        def pause(self): pass
+        def stop(self): pass
+        def isPlaying(self): return False
+        def duration(self): return 1.0
+        def currentTime(self): return 0.0
+
+    class Quiet(Reader):
+        def _make_player(self, audio):
+            if len(events) >= 6:
+                done.set()
+            return Silent()
+
+    cache = AudioCache()
+    cache.enabled = False
+    r = Quiet(lambda: Slow(), cache=cache)
+    first = "One sentence that is long enough to stand on its own in the reading."
+    r.speak(f"{first} Two sentences that are long enough to stand on their own as well. Three is the last one of them all.")
+    done.wait(5)
+    r.stop()
+    assert events[:2] == [("start", first), ("end", first)]

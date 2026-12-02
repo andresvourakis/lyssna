@@ -33,9 +33,19 @@ from .dictation.types import DictationResult, DictationStatus
 from .host import capture  # lyssna.mac.capture on the Mac, lyssna.win.capture on Windows
 from .meeting.calls import CallRules
 from .meeting.session import MeetingSession, MeetingStatus
-from .menu import dictation_privacy
+from .menu import dictation_privacy, voice_row_label
 from .player import Reader, Status
-from .providers import REGISTRY, SupertonicProvider, allowed, effective_provider, get_provider, kokoro, language_for_reading, local_fallback
+from .providers import (
+    REGISTRY,
+    SupertonicProvider,
+    allowed,
+    effective_provider,
+    get_provider,
+    kokoro,
+    language_for_reading,
+    local_fallback,
+    supertonic,
+)
 from .providers.base import error_summary
 from .ui.layout.library import resolve_section  # pure names, no Qt
 from .ui.layout.tokens import resolve_theme  # pure numbers and names, no Qt
@@ -461,6 +471,25 @@ class Controller:
         if self.reader.is_active():
             self.reader.restart_from_current()
 
+    def reading_language(self) -> str:
+        """"sv" while a reading in progress is read with the Swedish voice, else ""."""
+        provider = self.reader.reading_provider()
+        return getattr(provider, "lang", "") if getattr(provider, "name", "") == SupertonicProvider.name else ""
+
+    def reading_voices(self) -> tuple[list[tuple[str, str]], str]:
+        """([(voice id, label)], current id) for the voice the player shows: the Swedish voices
+        ("Female", "Male") while a Swedish reading is in progress, else the chosen engine's."""
+        if self.reading_language() == languages.SWEDISH:
+            return [(vid, voice_row_label(text, "Swedish")) for vid, text in SupertonicProvider.voices], self.swedish_voice()
+        return self.voices(), self.current_voice()
+
+    def set_reading_voice(self, name: str) -> None:
+        """Pick a voice from the player: a Swedish one while Swedish is read, else the engine's."""
+        if self.reading_language() == languages.SWEDISH:
+            self.set_swedish_voice(name)
+        else:
+            self.set_voice(name)
+
     def swedish_voices(self) -> list[tuple[str, str]]:
         """(voice id, menu label) pairs for reading Swedish; empty while Swedish is not added."""
         if languages.SWEDISH not in languages.added(self.cfg):
@@ -773,13 +802,42 @@ class Controller:
         self._download_language(code)
 
     def language_remove(self, code: str) -> None:
-        """Stop using a language. Its files stay, so adding it again is instant."""
+        """Stop using a language and free its space: take it out of the config, stop a reading
+        in its voice, unload its models, then delete its model files (ModelSet.delete_files),
+        except any that English or another added language still needs. Adding it again
+        downloads it again."""
         self.reload_config()
         codes = languages.added(self.cfg)
         if code in codes:
             self.cfg = config.update(**{"languages.added": [c for c in codes if c != code]})
             log.info("language %s removed", code)
+        if code == languages.SWEDISH and self.reader.is_active() \
+                and self.reader.status.provider.startswith(SupertonicProvider.label):
+            self.reader.stop()
+        self._unload_language(code)
+        keep = {m.name for other in languages.added(self.cfg) for m in languages.models(other)}
+        keep |= {m.name for m in [*self.local_dictation_models(), *(self.meeting_models() or [])]}
+        gone = [m for m in languages.models(code) if m.name not in keep]
+        for model in gone:  # a running download holds its .part open (Windows cannot delete it) and
+            download = model.download()  # would put the finished file in place afterwards
+            if download.active():
+                download.cancel()
+                download.wait()
+        for model in gone:
+            model.delete_files()  # the .part files too; a file it cannot delete is logged
         self._language_changed(code)
+
+    @staticmethod
+    def _unload_language(code: str) -> None:
+        """Drop the language's models from memory before their files go."""
+        if code != languages.SWEDISH:
+            return
+        from .dictation.transcribers import whisper
+        from .providers import supertonic
+
+        whisper.unload()
+        with supertonic._load_lock:
+            supertonic._engine = None
 
     def _language_changed(self, code: str) -> None:
         for fn in list(self.language_observers):
@@ -955,6 +1013,18 @@ class Controller:
     def warm_dictation(self) -> None:
         """At launch: get the microphone ready in the background, once access is granted."""
         threading.Thread(target=self.recorder.warm, daemon=True, name="lyssna-mic-warm").start()
+
+    def warm_swedish_voice(self, delay: float = 5.0) -> bool:
+        """At launch, with Swedish added and downloaded: load the Swedish voice in the background
+        a few seconds later, so the first Swedish reading starts as fast as the next ones. True
+        when the load was scheduled."""
+        if languages.SWEDISH not in languages.added(self.cfg) or not languages.ready(languages.SWEDISH):
+            return False
+        timer = threading.Timer(delay, supertonic.warm)
+        timer.daemon = True
+        timer.name = "lyssna-swedish-voice-warm"
+        timer.start()
+        return True
 
     def _busy_dictating(self) -> bool:
         if not self.dictating():

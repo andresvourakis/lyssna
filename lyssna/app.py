@@ -125,13 +125,13 @@ class LyssnaApp:
             mp.actions = {
                 "toggle": self.ctl.toggle_pause, "stop": self.ctl.stop, "back": self.ctl.prev,
                 "forward": self.ctl.next, "set_speed": self.ctl.set_speed, "seek_to": self.ctl.seek_to,
-                "layout": self.ctl.save_player_layout, "set_voice": self.ctl.set_voice,
+                "layout": self.ctl.save_player_layout, "set_voice": self.ctl.set_reading_voice,
                 "dictate": lambda: self.ctl.dictation_start(hands_free=True), "dictate_stop": self.ctl.dictation_stop,
                 "dictate_cancel": self.ctl.dictation_cancel, "dictation_layout": self.ctl.save_dictation_layout,
                 "read_selection": self._speak_from_hotkey, "history": self.show_history,
                 "meeting_start": self.ctl.meeting_start, "meeting_stop": self.ctl.meeting_stop,
             }
-            mp.voices_fn = lambda: (self.ctl.voices(), self.ctl.current_voice())
+            mp.voices_fn = self.ctl.reading_voices  # the Swedish voices while Swedish is read
             mp.layout = self.ctl.player_layout()
             mp.dictation_layout = self.ctl.dictation_layout()
             mp.idle_pill = bool(ui_cfg.get("idle_pill", True))
@@ -237,6 +237,7 @@ class LyssnaApp:
             log.warning("the keyboard or mouse hook did not start")
             self.tray.show_permission_warning()
         self.ctl.warm_dictation()  # gets the microphone ready if access was already granted
+        self.ctl.warm_swedish_voice()  # with Swedish added: its voice loads in the background
         self.ctl.resume_meetings()  # the transcripts of meetings the last run left unfinished
         self.ctl.start_call_watch()  # offers to record a call when a call app uses the microphone
 

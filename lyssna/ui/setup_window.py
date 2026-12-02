@@ -128,6 +128,7 @@ from .layout.setup import (
     steps_left,
     tab_status,
 )
+from .library_parts import confirm
 from .mainthread import on_main
 from .mark import MarkView
 from .widgets import BAR_H, DISABLED_TITLE_ALPHA, PillButton, ProgressBar, button_focus, rounded
@@ -875,6 +876,24 @@ def _optional_languages() -> dict:
     return dict(getattr(languages, "OPTIONAL", {}) or {})
 
 
+class LinkButton(TextButton):
+    """A link inside a dim sentence that reads as one at rest: full colour and underlined."""
+
+    def paintEvent(self, ev) -> None:
+        hovered, self.hovered = self.hovered, False  # its own underline below, one line under all the words
+        try:
+            super().paintEvent(ev)
+        finally:
+            self.hovered = hovered
+        fm = QFontMetricsF(self.font())
+        y = (self.height() - fm.height()) / 2 + fm.ascent() + max(1.0, fm.underlinePos()) + 0.5
+        p = QPainter(self)
+        p.translate(self.paint_offset)
+        p.setPen(QPen(self.color(), 1.0 if self.hovered else 0.8))
+        p.drawLine(QPointF(TEXT_INSET, y), QPointF(self.width() - TEXT_INSET, y))
+        p.end()
+
+
 class _LanguageCard:
     """One language that can be added, on the Languages view: its card, name, what it adds, its
     honest note and size, Add (Try Again after an error), the progress, Ready and Remove, and
@@ -894,11 +913,11 @@ class _LanguageCard:
         self.progress_text = Label("", c, font=theme.digits_font(12), color=theme.content_dim)
         self.progress_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.ready = StatusRow("Ready", c)
-        self.remove = TextButton("Remove", c, clicked=lambda: remove(code))
+        self.remove = TextButton("Remove", c, symbol="trash", clicked=lambda: remove(code))
         self.error = Label("", c, size=12, color=bad, wrap=True)
         words, url = VOICE_NOTICES.get(code, ("", ""))
         self.notice = Label(words, c, size=12, color=theme.content_dim, wrap=True)
-        self.rules = TextButton(VOICE_RULES, c, size=12, link=True, clicked=lambda: host.open_target(url))
+        self.rules = LinkButton(VOICE_RULES, c, size=12, link=True, clicked=lambda: host.open_target(url))
         self.has_notice = bool(words and url)
 
     def set_note(self, status: str = "absent") -> None:
@@ -1973,36 +1992,48 @@ class SetupWindow(LyssnaWindow):
                 y += 10 + self._progress_row(card.progress, card.progress_text, 8, y + 10, in_x, in_w)
             elif status == "ready":
                 card.remove.resize(card.remove.sizeHint())
-                y += 8 + centre_row([(card.ready, in_x), (card.remove, in_r - card.remove.width())], y + 8)
+                y += 8
+                h = centre_row([(card.ready, in_x)], y)
+                # Remove's words on Ready's baseline (Ready is 13 pt, Remove 12)
+                ready_base = card.ready.y() + card.ready.label.y() + QFontMetricsF(card.ready.label.font()).ascent()
+                remove_base = (card.remove.height() - QFontMetricsF(card.remove.font()).height()) / 2 \
+                    + QFontMetricsF(card.remove.font()).ascent()
+                place(card.remove, in_r - card.remove.width(), ready_base - remove_base)
+                self._visible.add(card.remove)
+                y += h
             else:
                 y += 10 + centre_row([(card.add, in_x)], y + 10)
                 if error:
                     y += 6 + put(card.error, in_x, y + 6, in_w)
+            if card.has_notice:  # the voice's licence line, last in the card, its link after its last word
+                y += 10 + self._credit(card, in_x, in_r, y + 10)
             y += CARD_PAD
             place_card(card.card, top, y, False)
-            if card.has_notice:  # the licence line, its link after the last word where it fits
-                y += 8
-                font = card.notice.font()
-                words, space = card.notice.value(), theme.text_width(" ", font)
-                card.rules.resize(card.rules.sizeHint())
-                wrap = right - x
-                first, dot, rest = words.partition(". ")
-                if rest and theme.text_width(words, font) + space + card.rules.width() > wrap - 2 * TEXT_INSET:
-                    # Too long for one line with the link: break after the first sentence, so the
-                    # link follows the second rather than sitting alone on a line of its own.
-                    wrap = min(wrap, math.ceil(theme.text_width(first + dot.strip(), font)) + 2 * TEXT_INSET + 1)
-                h = put(card.notice, x, y, wrap)
-                last = theme.text_width(card.notice.lines()[-1], font)
-                after = x + last + space  # its words one space after the line's last word
-                pitch = h / max(1, len(card.notice.lines()))
-                if after + card.rules.width() <= right:
-                    place(card.rules, after, y + h - pitch + (pitch - card.rules.height()) / 2)
-                else:
-                    place(card.rules, x, y + h)
-                    h += card.rules.height()
-                self._visible.add(card.rules)
-                y += h
         return y
+
+    def _credit(self, card: _LanguageCard, x: float, right: float, y: float) -> float:
+        """The voice's licence line from (x, y), at most `right`, with "Read the rules" one space
+        after its last word where it fits. When the sentence and the link do not fit on one line
+        it breaks after the first sentence, so no word is left alone on a line and the link
+        follows the second. Returns its height."""
+        font = card.notice.font()
+        words, space = card.notice.value(), theme.text_width(" ", font)
+        card.rules.resize(card.rules.sizeHint())
+        wrap = right - x
+        first, dot, rest = words.partition(". ")
+        if rest and theme.text_width(words, font) + space + card.rules.width() > wrap - 2 * TEXT_INSET:
+            wrap = min(wrap, math.ceil(theme.text_width(first + dot.strip(), font)) + 2 * TEXT_INSET + 1)
+        h = self.put(card.notice, x, y, wrap)
+        lines = card.notice.lines()
+        after = x + theme.text_width(lines[-1], font) + space  # its words one space after the line's last word
+        pitch = h / max(1, len(lines))
+        if after + card.rules.width() <= right:
+            place(card.rules, after, y + h - pitch + (pitch - card.rules.height()) / 2)
+        else:
+            place(card.rules, x, y + h)
+            h += card.rules.height()
+        self._visible.add(card.rules)
+        return h
 
     def _mic_pill(self, mic: str) -> PillButton | None:
         return {"undetermined": self.mic_allow, "denied": self.mic_settings}.get(mic)
@@ -2077,10 +2108,19 @@ class SetupWindow(LyssnaWindow):
         self._refresh(force=True)
 
     def on_remove_language(self, code: str) -> None:
-        """Take a language out (its files stay, so adding it again is quick)."""
-        self.ctl.language_remove(code)
-        self.on_change()
-        self._refresh(force=True)
+        """Ask first, as Clear History does (library_parts.confirm: the system's sheet on the
+        Mac, the app's dialog elsewhere); only Remove takes the language out and deletes its files."""
+        card = next(c for c in self.lang_cards if c.code == code)
+        name = card.lang.name
+        size = _size_text(int(card.lang.download_mb) * 1_000_000)
+
+        def remove() -> None:
+            self.ctl.language_remove(code)
+            self.on_change()
+            self._refresh(force=True)
+
+        confirm(self, f"Remove {name}?", f"Its files are deleted from this computer, {size}. You can add {name} again later.",
+                "Remove", remove)
 
     def _language_changed(self, code: str) -> None:
         """A language's state changed (from any thread): show it."""
@@ -2596,6 +2636,11 @@ PREVIEWS = {
                                                     system="mac", languages=True),
     "setup.languages.ready-mac": lambda: _preview(_FakeController(**_DONE, swedish="ready"), system="mac", languages=True),
     "setup.languages.ready-pc": lambda: _preview(_FakeController(**_DONE, swedish="ready"), languages=True),
+    "setup.languages.downloading-pc": lambda: _preview(_FakeController(**_DONE, swedish="downloading", swedish_fraction=0.4),
+                                                       languages=True),
+    "setup.languages.error-pc": lambda: _preview(_FakeController(**_DONE, swedish="error",
+                                                                 swedish_error="The download stopped. Check your connection."),
+                                                 languages=True),
     "setup.languages.error": lambda: _preview(_FakeController(**_DONE, swedish="error",
                                                               swedish_error="The download stopped. Check your connection."),
                                               system="mac", languages=True),

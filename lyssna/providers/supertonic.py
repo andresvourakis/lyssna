@@ -79,6 +79,7 @@ TOTAL_STEPS = 8  # denoising steps, the package's default
 SPEED = 1.05  # the package's default pace; the player changes the listening speed on top
 MAX_PIECE_CHARS = 300  # the package's longest piece per run; longer text is split at sentences
 PAUSE_SECONDS = 0.3  # silence between pieces, as the package does
+THREADS = 4  # as Parakeet and KB-Whisper: nearly all the speed, and cores left for a dictation
 
 
 def model() -> ModelSet:
@@ -155,6 +156,7 @@ def _session(path: str):
 
     options = ort.SessionOptions()
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    options.intra_op_num_threads = THREADS
     return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
 
 
@@ -260,6 +262,23 @@ def _get_engine() -> Engine:
         return _engine
 
 
+def warm() -> bool:
+    """Load the models and make one short sentence (thrown away), so the first Swedish reading
+    does not wait for that. Keeps about 460 MB in memory on an M-series Mac. Never raises;
+    True when the voice is ready."""
+    if not MODEL.present() or not packages_installed():
+        return False
+    try:
+        engine = _get_engine()
+        with _synth_lock:
+            engine.create("Hej.", SupertonicProvider.default_voice, "sv")
+    except Exception as e:
+        log.warning("could not warm the Swedish voice: %s", type(e).__name__)
+        return False
+    log.info("Swedish voice loaded")
+    return True
+
+
 class SupertonicProvider(Provider):
     """Supertonic 3 on this computer, reading one language per reading (Swedish by default).
     Not listed among the engines in the menu: the reading path picks it for text in a
@@ -305,7 +324,8 @@ class SupertonicProvider(Provider):
         return f"{self.name}|{self.model}|{self.voice}|{self.lang}"
 
     def describe(self) -> str:
-        return f"{self.label} · {dict(self.voices)[self.voice]}"
+        """"On this Mac (Supertonic 3) · Female": the player's badge shows the last part's initial."""
+        return f"{self.label} · {dict(self.voices)[self.voice].split(' · ')[0]}"
 
     def synthesize(self, text: str) -> Audio:
         engine = _get_engine()
