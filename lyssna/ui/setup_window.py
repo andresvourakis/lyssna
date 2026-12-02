@@ -123,7 +123,6 @@ from .layout.setup import (
     footer_status,
     language_does,
     language_size,
-    languages_label,
     opening_tab,
     segment_room,
     steps_left,
@@ -542,13 +541,13 @@ class KeyCaps(QWidget):
 
 class LanguagesButton(PillButton):
     """The Languages button in the window's top right corner: a compact secondary pill with a
-    globe, the languages Lyssna understands now ("English", "English, Swedish") and a small
-    chevron. A soft veil under the cursor and when pressed; the app's own ring with the keyboard."""
+    globe, "Languages" and a small right chevron, the mirror of the "‹ Setup" link that comes
+    back: it goes to the Languages page, it opens no list. A soft veil under the cursor and when
+    pressed; the app's own ring with the keyboard."""
 
     def __init__(self, title: str, parent: QWidget, *, clicked: Callable[[], None] | None = None):
         super().__init__(title, parent, clicked=clicked, focusable=True)
         self.setFont(theme.ui_font(12))
-        self.setToolTip("Languages")
         self.setAccessibleName("Languages")
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.hovered = False
@@ -596,7 +595,7 @@ class LanguagesButton(PillButton):
         p.setPen(color)
         theme.draw_text(p, QRectF(x, 0, tw + 1, self.height()), Qt.AlignmentFlag.AlignVCenter, self.text(), self.font())
         x += tw + LANG_GAP
-        icons.draw_icon(p, "chevron.down", icons.icon_rect(x + LANG_CHEVRON / 2, cy, LANG_CHEVRON),
+        icons.draw_icon(p, "chevron.right", icons.icon_rect(x + LANG_CHEVRON / 2, cy, LANG_CHEVRON),
                         theme.content_dim(), "semibold")
         p.end()
 
@@ -1031,7 +1030,7 @@ class SetupWindow(LyssnaWindow):
         # switch, for the Tab order.
         self.lang_back = TextButton("Setup", self.header, size=13, symbol="chevron.left",
                                     clicked=lambda: self.open_languages(False))
-        self.lang_button = LanguagesButton("English", self.header, clicked=self.open_languages)
+        self.lang_button = LanguagesButton("Languages", self.header, clicked=self.open_languages)
         self.switch = SwitchTrack(self.header)
         self.tab_listen = TabButton("Listen", self.switch)
         self.tab_dictate = TabButton("Dictate", self.switch)
@@ -1448,7 +1447,6 @@ class SetupWindow(LyssnaWindow):
             "meetings": meetings,
             "languages_open": self.languages_open,
             "languages": languages,
-            "languages_label": self.lang_button.text(),
         }
         if force or shape != self._shape:
             self._shape = shape
@@ -1595,7 +1593,7 @@ class SetupWindow(LyssnaWindow):
     def _refresh_languages(self) -> tuple:
         """Each language's state onto its card, and the line under the welcome. Returns what
         decides the Languages view's layout."""
-        states, names = [], []
+        states = []
         for card in self.lang_cards:
             st = self.ctl.language_state(card.code)
             status = str(getattr(st, "status", "absent"))
@@ -1609,12 +1607,7 @@ class SetupWindow(LyssnaWindow):
                 error = str(getattr(st, "error", "") or "") or "The download stopped. Check your connection and try again."
             card.error.set_text(error)
             card.add.retitle("Try Again" if error else f"Add {card.lang.name}")  # keeps Add's width
-            if status == "ready":
-                names.append(card.lang.name)
             states.append((card.code, status, error, card.note.value()))
-        label = languages_label(names)
-        if self.lang_button.text() != label:
-            self.lang_button.setText(label)
         return tuple(states)
 
     def _in_use(self, name: str) -> bool:
@@ -1751,8 +1744,12 @@ class SetupWindow(LyssnaWindow):
         place(self.title, (W - self.title.exact_width()) / 2, y)  # centred on its half-point frame, as on the Mac
         y += th + 6
         self.subtitle.set_text(LANGUAGES_SUBTITLE if langs else self._welcome)
-        _, sh = self.subtitle.fit(W - 2 * MARGIN)
-        self.subtitle.move(round(MARGIN), round(y))
+        wrap = W - 2 * MARGIN
+        if langs:  # two lines, broken after the first sentence rather than before its last words
+            first = LANGUAGES_SUBTITLE.split(". ")[0] + "."
+            wrap = min(wrap, math.ceil(theme.text_width(first, self.subtitle.font())) + 2 * TEXT_INSET + 1)
+        _, sh = self.subtitle.fit(wrap)
+        place(self.subtitle, (W - wrap) / 2, y)
         y += sh
         self.switch.setVisible(not langs)
         if langs:
@@ -2061,7 +2058,12 @@ class SetupWindow(LyssnaWindow):
     # -- actions -----------------------------------------------------------------------------
 
     def keyPressEvent(self, ev) -> None:
-        """Enter is Done, as the Mac's default button, except in a key field (Enter saves there)."""
+        """Enter is Done, as the Mac's default button, except in a key field (Enter saves there)
+        and on the Languages button (Enter opens the Languages page, as Space does)."""
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.focusWidget() is self.lang_button:
+            self.lang_button.click()
+            ev.accept()
+            return
         if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not isinstance(self.focusWidget(), KeyField):
             self.done.click()
             ev.accept()
@@ -2536,6 +2538,7 @@ def _opened(system: str) -> QWidget:
     QCoreApplication.processEvents()
     return w
 
+
 def _hovered(w: QWidget) -> QWidget:
     """The window with the cursor over its Languages button."""
     w.lang_button.hovered = True
@@ -2587,7 +2590,6 @@ PREVIEWS = {
     "setup.languages.button-hover": lambda: _hovered(_preview(_FakeController(**_DONE), system="mac", tab=DICTATE)),
     "setup.languages.button-meetings": lambda: _preview(_FakeController(**_DONE, sound="granted"), system="mac",
                                                         tab=MEETINGS),
-    "setup.languages.button-added": lambda: _preview(_FakeController(**_DONE, swedish="ready"), system="mac", tab=DICTATE),
     "setup.languages.absent-mac": lambda: _preview(_FakeController(**_DONE), system="mac", languages=True),
     "setup.languages.absent-pc": lambda: _preview(_FakeController(**_DONE), languages=True),
     "setup.languages.downloading": lambda: _preview(_FakeController(**_DONE, swedish="downloading", swedish_fraction=0.4),

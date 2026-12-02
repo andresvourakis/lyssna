@@ -57,8 +57,8 @@ LISTEN, DICTATE, MEETINGS = "listen", "dictate", "meetings"
 
 # The Languages view: not a tab (a language works in all three), so it opens from the Languages
 # button in the window's top right corner and from the menu, and has its own way back to the tabs.
-LANGUAGES_TITLE = "Languages"
-LANGUAGES_SUBTITLE = "Lyssna works in English. Add another language below."
+LANGUAGES_TITLE = "Supported Languages"
+LANGUAGES_SUBTITLE = "Lyssna understands every language you add, at the same time. There is nothing to switch."
 ENGLISH_DOES = "Dictation, meeting notes and read aloud."
 LANG_BUTTON_H = 24.0     # the Languages button: a compact secondary pill
 LANG_BUTTON_PAD = 10.0   # its edge to the globe, and the chevron to its edge
@@ -83,12 +83,6 @@ def language_size(mb: int) -> str:
     if mb <= 0:
         return ""
     return f"One download of {_size_text(int(mb) * 1_000_000)}."
-
-
-def languages_label(names: list[str]) -> str:
-    """The languages Lyssna understands now, for the Languages button and the menu: "English",
-    "English, Swedish" (the ready ones only)."""
-    return ", ".join(["English", *names])
 
 
 # -- the switch's wording, kept free of AppKit so it is tested on its own -----------------

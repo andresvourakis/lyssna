@@ -3,7 +3,7 @@ the view itself in each state a language can be in, and the way the app and the 
 Built against the setup window's fake controller (no downloads, no config), never shown."""
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 
 from lyssna import host
 
@@ -44,18 +44,11 @@ def test_the_languages_button_sits_top_right_on_every_tab(make):
         w._select_tab(tab)
         b = w.lang_button
         assert shown(b) and shown(w.switch) and not shown(w.lang_back)
-        assert b.text() == "English" and b.toolTip() == "Languages"
+        assert b.text() == "Languages" and not b.toolTip()
         assert b.geometry().right() + 1 == W - MARGIN
         assert b.geometry().center().y() == pytest.approx(w.mark.geometry().center().y(), abs=1)
         assert b.geometry().left() > w.mark.geometry().right() + 20  # clear of the logo
         assert b.geometry().bottom() < w.title.geometry().top()
-
-
-def test_the_button_names_a_ready_language_only(make):
-    w, _ = make(swedish="downloading", swedish_fraction=0.4)
-    assert w.lang_button.text() == "English"
-    w, _ = make(swedish="ready")
-    assert w.lang_button.text() == "English, Swedish"
 
 
 def test_the_button_and_the_back_link_share_their_insets(make):
@@ -77,13 +70,14 @@ def test_the_button_opens_the_view_and_back_returns_to_the_tab(make):
     w._select_tab(DICTATE)
     w.lang_button.click()
     assert w.languages_open and shown(w.lang_back) and not shown(w.switch) and not shown(w.lang_button)
-    assert w.title.value() == "Languages" and not shown(w.dicon1)
+    assert w.title.value() == "Supported Languages" and not shown(w.dicon1)
+    assert w.subtitle.value() == "Lyssna understands every language you add, at the same time. There is nothing to switch."
     w.lang_back.click()
     assert not w.languages_open and w.tab == DICTATE and shown(w.dicon1) and shown(w.switch)
     assert shown(w.lang_button)
 
 
-def test_without_the_controllers_language_calls_there_is_no_line(make, monkeypatch):
+def test_without_the_controllers_language_calls_there_is_no_button(make, monkeypatch):
     from lyssna.ui import setup_window
 
     monkeypatch.setattr(setup_window, "_optional_languages", lambda: {})
@@ -180,3 +174,19 @@ def test_show_languages_opens_the_view(make):
     w.show()  # opened again from Setup…: back on the tabs
     assert not w.languages_open
     w._timer.stop()
+
+
+
+def test_return_or_space_on_the_focused_button_opens_the_page(make):
+    from PySide6.QtTest import QTest
+
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Space):
+        w, _ = make()
+        w.show()
+        try:
+            w.lang_button.setFocus()
+            QTest.keyClick(w.lang_button if key == Qt.Key.Key_Space else w, key)
+            assert w.languages_open and w.isVisible()  # the page, not Done
+        finally:
+            w._timer.stop()
+            w.hide()
