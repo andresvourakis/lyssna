@@ -22,7 +22,7 @@ Hold **fn** on a Mac, or **Ctrl+Win** on Windows, and talk. Lyssna types what yo
 
 ### Read aloud
 
-Select text in any app and press **Control-Option-S** (**Ctrl+Alt+S** on Windows). A natural voice reads it to you.
+Select text in any app and press **Control-Option-S** (**Ctrl+Alt+S** on Windows). A natural voice reads it to you. The default voice, Kokoro, downloads once (about 210 MB) and then works offline.
 
 <img src="docs/images/feature-read-aloud.png" alt="Read aloud. Three sentences of an article are selected, and Lyssna's reading card plays them, sentence 3 of 9.">
 
