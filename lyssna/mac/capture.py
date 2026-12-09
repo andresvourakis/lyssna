@@ -260,7 +260,7 @@ def _marker_selection(element) -> AXSelection | None:
     return AXSelection(True, text, _marker_identity(markers), bounds)
 
 
-_HIDDEN_VALUE = " "  # Google Docs' whole value while something is selected: one no-break space
+_HIDDEN_VALUE = "\u00a0"  # Google Docs' whole value while something is selected: one no-break space
 _HIDDEN_RANGE = ("plain", 0, 1)
 _PARENT_STEPS = 40  # how far up the tree a walk to the web area goes
 
