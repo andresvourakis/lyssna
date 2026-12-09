@@ -11,17 +11,20 @@ OLD = AXSelection(True, "old words", ("plain", 20, 9), BOX)
 NEW = AXSelection(True, "hello world", ("plain", 0, 11), BOX)
 
 
-def make(selections, enabled=True, delays=(0, 0), copied=None, sources=None, before_timeout=0.5, slow_before=0.0):
+def make(selections, enabled=True, delays=(0, 0), copied=None, sources=None, before_timeout=0.5, slow_before=0.0,
+         drawn=False):
     """`selections` are the AX answers in order: the before-snapshot first, then each after-probe.
     `copied` is the text someone else put on the clipboard since the press ("" or None: nothing);
     the source each shown button was offered for is appended to `sources`. `slow_before` makes
-    the before-snapshot take that long (after taking its answer)."""
+    the before-snapshot take that long (after taking its answer). `drawn` is the answer of the
+    probe for pages that draw their own selection; its calls land in `w.drawn_calls`."""
     answers = list(selections)
     shown = []
     done = threading.Event()
     seen_counts = []
     woken = []
     calls = [0]
+    drawn_calls = []
 
     def probe_selection():
         calls[0] += 1
@@ -40,6 +43,10 @@ def make(selections, enabled=True, delays=(0, 0), copied=None, sources=None, bef
         seen_counts.append(count)
         return copied or ""
 
+    def probe_drawn(press, release):
+        drawn_calls.append((press, release))
+        return drawn
+
     w = SelectionWatcher(
         probe_selection=probe_selection,
         present=present,
@@ -49,8 +56,10 @@ def make(selections, enabled=True, delays=(0, 0), copied=None, sources=None, bef
         probe_clipboard=lambda: 7,
         probe_copied=probe_copied,
         wake=lambda: woken.append(1),
+        probe_drawn=probe_drawn,
     )
     w.seen_counts = seen_counts
+    w.drawn_calls = drawn_calls
     w.woken = woken
     return w, shown, done
 
@@ -242,6 +251,103 @@ def test_offers_button_takes_the_copy_as_evidence():
     assert offers_button(NONE, NONE, copied=True)
     assert offers_button(UNSUPPORTED, UNSUPPORTED, copied=True)
     assert offers_button(NEW, NEW, copied=True)  # an old selection, but a fresh copy
+
+
+# -- pages that draw their own selection: Google Docs (hidden) and Drive's preview (drawn) ----
+
+
+PAGE = (0.0, 0.0, 100.0, 100.0)
+HIDDEN = AXSelection(True, "", ("plain", 0, 1), None, hidden=True, page=PAGE)
+CARET = AXSelection(True, "", ("plain", 1, 0))  # Docs with only the caret
+
+
+def test_a_new_hidden_selection_shows_as_a_selection_without_bounds():
+    sources = []
+    w, shown, _ = make([CARET, HIDDEN], sources=sources)
+    run(w)
+    assert shown == [(HERE, None)]
+    assert sources == ["selection"]
+
+
+def test_a_hidden_selection_already_there_counts_for_a_press_inside_the_page():
+    sources = []
+    w, shown, _ = make([HIDDEN, HIDDEN], sources=sources)
+    run(w, Point(50, 50))
+    assert sources == ["selection"] and shown[0][1] is None
+
+
+def test_a_hidden_selection_already_there_does_not_count_for_a_press_outside_the_page():
+    # A window drag by its title bar while Docs has text selected.
+    w, shown, _ = make([HIDDEN, HIDDEN])
+    run(w, Point(150, 50))
+    assert shown == []
+
+
+def test_a_hidden_selection_needs_the_before_snapshot():
+    w, shown, _ = make([CARET, HIDDEN], before_timeout=0.01, slow_before=0.3)
+    run(w)
+    assert shown == []
+    assert not selection_proof(None, HIDDEN, HERE)
+
+
+def test_hidden_selection_proof():
+    assert selection_proof(CARET, HIDDEN)
+    assert selection_proof(UNSUPPORTED, HIDDEN)
+    assert selection_proof(HIDDEN, HIDDEN, Point(1, 1))
+    assert not selection_proof(HIDDEN, HIDDEN, Point(101, 1))
+    assert not selection_proof(HIDDEN, HIDDEN)  # press unknown
+    assert not selection_proof(HIDDEN, HIDDEN._replace(page=None), Point(1, 1))
+    assert offers_button(HIDDEN, HIDDEN, press=Point(1, 1))
+
+
+def test_a_drawn_selection_shows_when_nothing_else_proves_it():
+    sources = []
+    w, shown, _ = make([NONE, NONE], drawn=True, sources=sources)
+    run(w)
+    assert shown == [(HERE, None)]
+    assert sources == ["selection"]
+    assert w.drawn_calls == [(HERE, HERE)]
+
+
+def test_no_drawn_selection_shows_nothing():
+    w, shown, _ = make([NONE, NONE], drawn=False)
+    run(w)
+    assert shown == []
+    assert len(w.drawn_calls) == 2  # asked once per attempt
+
+
+def test_drawn_probe_is_not_asked_when_the_selection_proved_it():
+    sources = []
+    w, _, _ = make([NONE, NEW], drawn=True, sources=sources)
+    run(w)
+    assert sources == ["selection"]
+    assert w.drawn_calls == []
+
+
+def test_drawn_probe_is_not_asked_without_the_before_snapshot():
+    w, shown, _ = make([NONE, NONE], drawn=True, before_timeout=0.01, slow_before=0.3)
+    run(w)
+    assert shown == []
+    assert w.drawn_calls == []
+
+
+def test_drawn_probe_is_not_asked_when_the_clipboard_proved_it():
+    sources = []
+    w, _, _ = make([NONE, NONE], drawn=True, copied="hello there", sources=sources)
+    run(w)
+    assert sources == ["clipboard"]
+    assert w.drawn_calls == []
+
+
+def test_the_log_says_which_proof_showed_the_button(caplog):
+    caplog.set_level("INFO", logger="lyssna.selection")
+    w, _, _ = make([CARET, HIDDEN])
+    run(w)
+    w, _, _ = make([NONE, NONE], drawn=True)
+    run(w)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(line.endswith("-> show (hidden)") and "hidden=True" in line for line in lines)
+    assert any(line.endswith("-> show (drawn)") and "hidden=False" in line for line in lines)
 
 
 # -- capture: which clipboard changes count -----------------------------------------

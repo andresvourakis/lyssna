@@ -30,8 +30,8 @@ from lyssna.providers import kokoro
 # These need AppKit, Quartz or the Mac-only modules (the legacy interface in lyssna.legacy, lyssna.mac.capture and
 # events), so they cannot run off macOS.
 collect_ignore = [] if sys.platform == "darwin" else [
-    "legacy", "test_mac_capture_ax_gate.py", "test_mac_clipboard.py", "test_dictation_insert.py", "test_mac_events.py",
-    "test_player.py", "test_selection.py", "test_host.py",
+    "legacy", "test_mac_capture_ax_gate.py", "test_mac_capture_drawn.py", "test_mac_clipboard.py",
+    "test_dictation_insert.py", "test_mac_events.py", "test_player.py", "test_selection.py", "test_host.py",
 ]
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"  # before any test module imports Qt

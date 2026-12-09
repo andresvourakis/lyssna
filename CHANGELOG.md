@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- The play button now appears after selecting text in Google Docs and in a
+  PDF previewed in Google Drive, on the Mac. Both pages draw their own
+  highlight and did not tell Lyssna that anything was selected.
+
 ## 0.6.0
 
 - Swedish can be added as a supported language, on the Mac and on Windows.

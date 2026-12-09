@@ -709,6 +709,7 @@ class LyssnaApp:
                 probe_clipboard=capture.clipboard_change_count,
                 probe_copied=capture.copied_since,
                 wake=lambda: capture.wake_accessibility(capture.front_app_pid()),
+                probe_drawn=capture.drawn_selection,
             )
             # Apps that keep their accessibility off until asked (Chrome, Electron) are asked as
             # they come to the front, and the one in front now at launch; the press is the fallback.

@@ -224,6 +224,8 @@ class LyssnaApp:
             probe_clipboard=cap.clipboard_change_count,
             probe_copied=cap.copied_since,
             wake=lambda: cap.wake_accessibility(cap.front_app_pid()),
+            # Pages that draw their own selection (Mac only; Windows keeps the default, no).
+            probe_drawn=getattr(cap, "drawn_selection", None) or (lambda press, release: False),
         )
         detector = SelectionGestureDetector(
             on_select=self.selection_watcher.gesture,

@@ -11,15 +11,20 @@ paste of a dictation) is noted by its pasteboard change count, so the selection 
 tell a change the user's app made (a terminal that copies on select) from one of ours.
 
 Also here: the probes the selection watcher uses (the selection with its range and bounds,
-clipboard changes), and the request that makes a silent app report its selection."""
+clipboard changes), and the request that makes a silent app report its selection. Two of them
+cover pages that draw their own selection: a hidden selection (Google Docs says something is
+selected without the text) and drawn_selection, a gesture over the text lines of a Google file
+preview."""
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from collections import OrderedDict, deque
+from urllib.parse import urlsplit
 
 import Quartz
 from AppKit import NSApp, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSRunningApplication, NSWorkspace
@@ -255,6 +260,38 @@ def _marker_selection(element) -> AXSelection | None:
     return AXSelection(True, text, _marker_identity(markers), bounds)
 
 
+_HIDDEN_VALUE = " "  # Google Docs' whole value while something is selected: one no-break space
+_HIDDEN_RANGE = ("plain", 0, 1)
+_PARENT_STEPS = 40  # how far up the tree a walk to the web area goes
+
+
+def _hidden_pattern(value, rng) -> bool:
+    """Does an element with this AXValue and selected range say "something is selected, and I
+    won't tell you what"? Google Docs answers that way while text is selected (the caret alone
+    gives two zero-width spaces and an empty range). Matched on the pattern, not on a URL or
+    the element's name, which is translated."""
+    return isinstance(value, str) and str(value) == _HIDDEN_VALUE and rng == _HIDDEN_RANGE
+
+
+def _web_areas(element):
+    """The AXWebArea ancestors of `element` (itself included), nearest first."""
+    for _ in range(_PARENT_STEPS):
+        if element is None:
+            return
+        if ax_role(element) == "AXWebArea":
+            yield element
+        element = ax_attribute(element, "AXParent")
+
+
+def _page_frame(element) -> tuple[float, float, float, float] | None:
+    """The screen rectangle of the outermost web area holding `element`: the whole page."""
+    outer = None
+    for area in _web_areas(element):
+        outer = area
+    frame = ax_attribute(outer, "AXFrame") if outer is not None else None
+    return _rect(frame) if frame is not None else None
+
+
 def _read_selection(element) -> AXSelection:
     """One element's selection: the plain route first, the text-marker route when the plain
     one has no text. The caller has made sure the element is not ours (see the rule above)."""
@@ -264,6 +301,9 @@ def _read_selection(element) -> AXSelection:
     marker = _marker_selection(element)
     if marker is not None and (marker.text or plain is None):
         return marker
+    if (plain is not None and plain.range == _HIDDEN_RANGE
+            and _hidden_pattern(ax_attribute(element, "AXValue"), plain.range)):
+        return AXSelection(True, "", plain.range, None, hidden=True, page=_page_frame(element))
     return plain or AXSelection(False, "")
 
 
@@ -287,6 +327,89 @@ def ax_selected_text() -> str | None:
     """Ask the Accessibility API for the focused element's selection. Works in most native
     apps and browsers, returns None where the app doesn't expose it (then we fall back to ⌘C)."""
     return ax_selection().text or None
+
+
+_FILE_VIEW = re.compile(r"/file/(u/\d+/)?d/[^/]+/(view|preview)")
+
+
+def _file_preview_url(url: str) -> bool:
+    """Is this the address of a Google file preview (Drive's PDF viewer), a page that draws
+    its own selection and tells nobody? Only https on google.com or one of its subdomains."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not (host == "google.com" or host.endswith(".google.com")):
+        return False
+    return parts.path.startswith("/viewer") or bool(_FILE_VIEW.search(parts.path))
+
+
+def _gesture_over(press, release, frames, grow: float = 4.0) -> bool:
+    """Did the rectangle spanned by `press` and `release`, grown by `grow` on every side, touch
+    one of `frames` (x, y, w, h)? Frames with no width or height never count."""
+    left, right = min(press.x, release.x) - grow, max(press.x, release.x) + grow
+    top, bottom = min(press.y, release.y) - grow, max(press.y, release.y) + grow
+    for x, y, w, h in frames:
+        if w > 0 and h > 0 and x <= right and left <= x + w and y <= bottom and top <= y + h:
+            return True
+    return False
+
+
+# Parts of a page that are controls, not the page's text: their text lines are skipped.
+_NOT_PAGE_TEXT = frozenset({
+    "AXButton", "AXPopUpButton", "AXMenuButton", "AXToolbar", "AXMenuBar", "AXMenu", "AXMenuItem",
+    "AXHeading", "AXLink", "AXList", "AXTextField", "AXComboBox", "AXCheckBox", "AXRadioButton",
+    "AXTabGroup",
+})
+_WALK_NODES = 4000
+_WALK_SECONDS = 0.6
+
+
+def _text_line_frames(area) -> list[tuple[float, float, float, float]]:
+    """The screen frames of the text lines (AXStaticText) in a web area, outside its controls.
+    Bounded by node count and time: a huge page gives what was found by then."""
+    frames = []
+    stack = [area]
+    visited = 0
+    deadline = time.monotonic() + _WALK_SECONDS
+    while stack and visited < _WALK_NODES and time.monotonic() < deadline:
+        element = stack.pop()
+        visited += 1
+        role = ax_role(element)
+        if role in _NOT_PAGE_TEXT:
+            continue
+        if role == "AXStaticText":
+            frame = ax_attribute(element, "AXFrame")
+            rect = _rect(frame) if frame is not None else None
+            if rect is not None:
+                frames.append(rect)
+        children = ax_attribute(element, "AXChildren")
+        if children:
+            stack.extend(reversed(list(children)))  # depth first, in reading order
+    return frames
+
+
+def drawn_selection(press, release) -> bool:
+    """Did a gesture from `press` to `release` (screen points, top-left origin) run over a text
+    line of a Google file preview that has the focus? Such a page draws its own selection and
+    tells nobody, so this rule stands in for proof (see selection.py, D). Never raises."""
+    try:
+        focused = _focused_element()
+        if focused is None:
+            return False
+        area = None
+        for candidate in _web_areas(focused):
+            url = ax_attribute(candidate, "AXURL")
+            if url is not None and _file_preview_url(str(url)):
+                area = candidate
+                break
+        if area is None:
+            return False
+        return _gesture_over(press, release, _text_line_frames(area))
+    except Exception:
+        log.debug("drawn selection check failed", exc_info=True)
+        return False
 
 
 def front_app_pid() -> int | None:
