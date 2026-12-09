@@ -5,6 +5,8 @@
 - The play button now appears after selecting text in Google Docs and in a
   PDF previewed in Google Drive, on the Mac. Both pages draw their own
   highlight and did not tell Lyssna that anything was selected.
+- On the Mac, a dictation is now pasted into terminals such as Ghostty.
+  Before, it was only copied and you had to press Cmd+V.
 
 ## 0.6.0
 
