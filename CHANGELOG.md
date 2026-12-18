@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- Setting up dictation on this computer works again, on the Mac and on
+  Windows. Since mid-December the download of the speech model stopped with
+  "Model download failed (the server answered 404)". Adding Swedish failed
+  the same way. If dictation already works for you, nothing changes.
+
 ## 0.6.1
 
 - The play button now appears after selecting text in Google Docs and in a

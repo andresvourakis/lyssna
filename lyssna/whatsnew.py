@@ -20,6 +20,9 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.6.2": (
+        "Setting up dictation on this computer works again. The download of the speech model had stopped with a 404 error.",
+    ),
     "0.6.1": (
         "On the Mac, the play button now appears when you select text in Google Docs and in a PDF previewed in Google Drive.",
         "On the Mac, a dictation is now pasted into terminals such as Ghostty. Before, it was only copied.",
