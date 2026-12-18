@@ -103,8 +103,8 @@ class ModelSet:
 
 # -- the pinned files ------------------------------------------------------------------------
 
-_PARAKEET_V2 = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85"
-_PARAKEET_V3 = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce"
+_PARAKEET_V2 = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/adf8a747f5575a5305f17542fba5c695b2adea18"
+_PARAKEET_V3 = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/96a516af41686ac16739edcdf3f3292d8cab5789"
 _S1_MINI = "https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c"
 
 PARAKEET_V2 = ModelSet(
