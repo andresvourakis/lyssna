@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3
+
+- On the Mac, dictation works again after AirPods or another Bluetooth
+  headset connects and disconnects. Before, Lyssna could keep showing "The
+  microphone could not start" until you restarted it.
+
 ## 0.6.2
 
 - Setting up dictation on this computer works again, on the Mac and on

@@ -20,6 +20,9 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.6.3": (
+        "On the Mac, dictation works again after AirPods or another Bluetooth headset connects and disconnects.",
+    ),
     "0.6.2": (
         "Setting up dictation on this computer works again. The download of the speech model had stopped with a 404 error.",
     ),
