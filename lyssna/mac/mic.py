@@ -12,7 +12,12 @@ The engine object is kept between dictations (creating it and its input unit is 
 of start-up), but it is stopped after every recording, which releases the microphone so the
 orange indicator goes off. When the input device changes mid-recording, AVAudioEngine stops
 itself and posts a configuration change: we end the recording there, keep what was captured,
-and build a fresh engine next time. AVFoundation loads inside the functions."""
+and build a fresh engine next time. AVFoundation loads inside the functions.
+
+The engine's input unit is bound to the system's default input device by hand. Left alone,
+AVAudioEngine reaches the microphone through a private device that joins the default input
+and output, and once a Bluetooth headset has come and gone that device stays broken for the
+whole process: every start fails with avfaudio error 560227702 ('!dev') until a restart."""
 
 from __future__ import annotations
 
@@ -27,6 +32,42 @@ from ..dictation.recorder import RecorderError
 log = logging.getLogger("lyssna.mac.mic")
 
 TAP_FRAMES = 1024     # a hint; macOS often delivers bigger buffers (about 0.1 s)
+
+
+def _default_input() -> int:
+    """The system's default input device id, or 0 when there is none or it cannot be read.
+    One CoreAudio property read; never raises."""
+    try:
+        import ctypes
+
+        from .sysaudio import _SYSTEM_OBJECT, _code, _get
+
+        device = ctypes.c_uint32(0)
+        if _get(_SYSTEM_OBJECT, _code(b"dIn "), device) != 0:  # kAudioHardwarePropertyDefaultInputDevice
+            return 0
+        return int(device.value)
+    except Exception:
+        log.debug("reading the default input device failed", exc_info=True)
+        return 0
+
+
+def _bind(node, device: int) -> bool:
+    """Point the input node's unit at `device`. PyObjC hands back the BOOL alone or with the
+    error, depending on the bridging."""
+    result = node.AUAudioUnit().setDeviceID_error_(device, None)
+    if isinstance(result, tuple):
+        result = result[0]
+    return bool(result)
+
+
+def _describe(err) -> str:
+    """An NSError as "domain code", for the log."""
+    if err is None:
+        return "unknown"
+    try:
+        return f"{err.domain()} {int(err.code())}"
+    except Exception:
+        return type(err).__name__
 
 
 def microphone_status() -> str:
@@ -62,12 +103,17 @@ class EngineInput:
     is asked for; the audio in it starts at engine start, so nothing is lost). So the engine,
     its input unit and the tap are built once and the engine is prepared again after every
     recording: start() then only pays for the start itself. A prepared engine does not run
-    the device (CoreAudio reports it idle), so the microphone indicator stays off."""
+    the device (CoreAudio reports it idle), so the microphone indicator stays off.
+
+    The input unit is bound to the default input device at build (see the module docstring),
+    so the engine no longer follows a change of default input by itself: open() and warm()
+    build a new one when the default input is not the device the engine was bound to."""
 
     def __init__(self):
         self._engine = None
         self._observer = None
         self._rate = 0.0
+        self._device = 0  # the input device the engine is bound to; 0 when not bound
         self._sink: Callable[[np.ndarray, float], None] | None = None
         self._on_lost: Callable[[], None] | None = None
         self._lock = threading.RLock()  # a device change can be announced from inside engine.stop()
@@ -78,10 +124,24 @@ class EngineInput:
 
         engine = AVAudioEngine.alloc().init()
         node = engine.inputNode()
+        device = _default_input()
+        bound = 0
+        if device:
+            try:
+                if _bind(node, device):
+                    bound = device
+                else:
+                    log.warning("binding the microphone to input device %s failed; using the engine's own", device)
+            except Exception:
+                log.warning("binding the microphone to input device %s failed; using the engine's own", device,
+                            exc_info=True)
+        else:
+            log.warning("no default input device to bind the microphone to; using the engine's own")
         fmt = node.outputFormatForBus_(0)
         rate, channels = float(fmt.sampleRate()), int(fmt.channelCount())
         if rate <= 0 or channels <= 0:
             raise RecorderError("No microphone found")
+        log.info("microphone engine built: device %s, %.0f Hz, %d channel(s)", bound or "not bound", rate, channels)
 
         def tap(buffer, when) -> None:
             sink = self._sink
@@ -118,13 +178,14 @@ class EngineInput:
         self._observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
             AVAudioEngineConfigurationChangeNotification, engine, None, changed
         )
-        self._engine, self._rate = engine, rate
+        self._engine, self._rate, self._device = engine, rate, bound
 
     def _forget_engine(self) -> None:
         """Drop the engine; the next open() builds a fresh one for whatever device is current."""
         from Foundation import NSNotificationCenter
 
         engine, self._engine = self._engine, None
+        self._device = 0
         if self._observer is not None:
             NSNotificationCenter.defaultCenter().removeObserver_(self._observer)
         self._observer = None
@@ -139,22 +200,31 @@ class EngineInput:
         """Build and prepare the engine ahead of time without running the microphone. Needs
         microphone access already granted: creating the input unit otherwise makes macOS ask."""
         with self._lock:
+            self._drop_if_moved()
             if self._engine is None:
                 self._build()
 
+    def _drop_if_moved(self) -> None:
+        """Forget a bound engine when the default input is no longer the device it is bound to."""
+        if self._engine is not None and self._device and _default_input() != self._device:
+            log.info("the default input device changed; building a new microphone engine")
+            self._forget_engine()
+
     def open(self, on_chunk: Callable[[np.ndarray, float], None], on_lost: Callable[[], None]) -> float:
         with self._lock:
-            if self._engine is None:
-                self._build()
+            self._drop_if_moved()
             self._on_lost = on_lost
-            self._sink = on_chunk
-            ok, err = self._engine.startAndReturnError_(None)
-            if not ok:
+            for attempt in (1, 2):  # a failed start gets one more try on a fresh engine
+                if self._engine is None:
+                    self._build()
+                self._sink = on_chunk
+                ok, err = self._engine.startAndReturnError_(None)
+                if ok:
+                    return self._rate
                 self._sink = None
                 self._forget_engine()
-                log.warning("microphone did not start: %s", type(err).__name__ if err is not None else "unknown")
-                raise RecorderError("The microphone could not start")
-            return self._rate
+                log.warning("microphone did not start (attempt %d): %s", attempt, _describe(err))
+            raise RecorderError("The microphone could not start")
 
     def close(self) -> None:
         with self._lock:
