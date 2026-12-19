@@ -1063,10 +1063,10 @@ class MiniPlayer(FloatingPanel):
             for w in self.panel.findChildren(QWidget):
                 w.update()
             for kit in self._kits.values():
-                for host in (kit["pill_host"], kit["menu_host"]):
-                    if host.scale < 0.999:
-                        host._picture = None
-                        host.set_scale(host.scale)
+                for surface in (kit["pill_host"], kit["menu_host"]):
+                    if surface.scale < 0.999:
+                        surface._picture = None
+                        surface.set_scale(surface.scale)
         except RuntimeError:  # the window is gone (a closed preview)
             pass
 

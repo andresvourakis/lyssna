@@ -23,7 +23,7 @@ Accessibility access for your terminal app, not for the project.
 ## Before you open a pull request
 
 - `make test` passes.
-- `uvx ruff check lyssna tests` is clean.
+- `uvx ruff@0.17.8 check lyssna tests` is clean.
 - One change per pull request, with a short note on how you tested it.
 - UI changes: include a screenshot or a short screen recording.
 
