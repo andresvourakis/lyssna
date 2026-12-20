@@ -33,6 +33,9 @@ _BOX_DRAWING = re.compile(r"[─-╿▀-▟]+")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _MULTI_SPACE = re.compile(r"[ \t]+")
 _INLINE_SEPARATOR = re.compile(r"(?<=\S) [·•|] (?=\S)")
+_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+_LINE_SEPARATORS = str.maketrans({"\u2028": "\n", "\u0085": "\n", "\u2029": "\n\n", "\x0b": "\n", "\x0c": "\n"})
+_GLUED_BULLET = re.compile(r"(?<=\S)(?=[•‣◦▪] )")  # "order.• Next": a list item that lost its line break
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"')\]]*\s+(?=[\"'(\[]?[A-Z0-9])")
 _CLOSERS = "\"'”’»)]}"
 _CLOSING_PUNCTUATION = ".!?:;,…"
@@ -111,6 +114,8 @@ def _clean_unit(kind: str, raw: str) -> str:
 def _blocks(text: str) -> list[list[_Unit]]:
     """Paragraphs (split at blank lines), each a list of units split at hard line breaks."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _ZERO_WIDTH.sub("", text).translate(_LINE_SEPARATORS)
+    text = _GLUED_BULLET.sub("\n", text)
     text = _ANSI.sub("", text)
     text = _CODE_FENCE.sub(f"\n{_CODE_NOTE}\n", text)
     text = _TABLE_RULE.sub("", text)

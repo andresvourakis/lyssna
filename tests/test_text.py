@@ -147,3 +147,51 @@ def test_paragraph_pause_after_a_blank_line():
 
 def test_inline_separators_read_as_commas():
     assert clean("Home | Pricing | Docs") == "Home, Pricing, Docs."
+
+
+# A selection from web content (Chrome) as one string: no line break before the list items,
+# zero-width spaces where the heading and the chips line met.
+_LOSSY_WEB = (
+    "Career Accelerator session: topic outline\u200bDec 20, 2026 · \u200b@Andres Vourakis\n"
+    "Talking points for Tuesday 22 December, in no particular order.• Confidence from the bootcamp is not the same as "
+    "knowing how to sell yourself• Spend your time on how you present yourself, not on another project• Build the "
+    "project at work, even if nobody asked• Your new story: from data scientist to someone who builds AI workflows• "
+    "Where the bootcamp goes on the resume: summary, skills, experience, projects, certificate• LinkedIn headline and "
+    "featured section• Which roles this opens up• Referrals instead of messaging recruiters• Talking about the project "
+    "in interviews with confidence and an opinion"
+)
+_LOSSY_BULLETS = [
+    "Confidence from the bootcamp is not the same as knowing how to sell yourself",
+    "Spend your time on how you present yourself, not on another project",
+    "Build the project at work, even if nobody asked",
+    "Your new story: from data scientist to someone who builds AI workflows",
+    "Where the bootcamp goes on the resume: summary, skills, experience, projects, certificate",
+    "LinkedIn headline and featured section",
+    "Which roles this opens up",
+    "Referrals instead of messaging recruiters",
+    "Talking about the project in interviews with confidence and an opinion",
+]
+
+
+def test_glued_bullets_start_their_own_chunks():
+    chunks, _ = plan(_LOSSY_WEB)
+    assert not any("\u200b" in c for c in chunks)
+    assert chunks[1] == "Talking points for Tuesday 22 December, in no particular order."
+    bullet_chunks = chunks[2:]
+    for bullet in _LOSSY_BULLETS:
+        # Each bullet sits whole inside one chunk, at its start or right after a short bullet merged into it.
+        holder = [c for c in bullet_chunks if bullet + "." in c]
+        assert len(holder) == 1, bullet
+    assert "Which roles this opens up. Referrals instead of messaging recruiters." in bullet_chunks
+    assert len(bullet_chunks) == len(_LOSSY_BULLETS) - 1
+    assert not any("•" in c for c in chunks)
+
+
+def test_line_separator_characters_split_lines():
+    assert clean("First line of text\u2028Second line of text") == "First line of text.\nSecond line of text."
+    assert clean("One paragraph here.\u2029Another paragraph here.") == "One paragraph here.\n\nAnother paragraph here."
+    assert clean("zero\u200bwidth\ufeff gone") == "zerowidth gone."
+
+
+def test_spaced_bullet_stays_an_inline_separator():
+    assert clean("Home • Pricing • Docs") == "Home, Pricing, Docs."

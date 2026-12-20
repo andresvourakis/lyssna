@@ -40,6 +40,9 @@ _KEY_C = 8
 _AX_ERROR_NO_VALUE = -25212  # kAXErrorNoValue: the attribute is supported but nothing is selected
 _AX_ERROR_ATTRIBUTE_UNSUPPORTED = -25205  # kAXErrorAttributeUnsupported
 
+_LINE_WALK_MAX_LINES = 400  # a selection longer than this many visual lines is read as one string
+_LINE_WALK_MAX_SECONDS = 0.4  # wall time the line-by-line read may take before we use the one string
+
 
 # The rule: never make an Accessibility client call that can land in our own process from a
 # background thread. Accessibility answers questions about our own app in-process, on the
@@ -323,10 +326,109 @@ def ax_selection() -> AXSelection:
         return AXSelection(False, "")
 
 
+def _squeezed(text: str) -> str:
+    """The text without whitespace or zero-width spaces: what two readings of it must share."""
+    return "".join(ch for ch in text if not ch.isspace() and ch != "\u200b")
+
+
+def _marker_bytes(marker) -> bytes:
+    from ApplicationServices import AXTextMarkerGetBytePtr, AXTextMarkerGetLength
+
+    length = int(AXTextMarkerGetLength(marker))
+    return bytes(AXTextMarkerGetBytePtr(marker)[:length]) if length > 0 else b""
+
+
+def _join_lines(pieces: list[str]) -> str:
+    """Visual lines back into one text. A line ending in a space or tab was soft-wrapped and
+    runs on into the next; a break already present is kept; any other line end becomes "\\n"."""
+    out = ""
+    for piece in pieces:
+        if out and not out[-1].isspace() and not piece.startswith("\n"):
+            out += "\n"
+        out += piece
+    return out
+
+
+def _marker_lines_text(element) -> str | None:
+    """The element's selected text rebuilt one visual line at a time through text markers.
+    Web content (Chrome, for one) gives the whole selection as one string with no line break
+    between a heading and the next line or before a list item; its line ends say where they are.
+    None when the element can't walk its lines, a step fails, the walk runs over its budget, or
+    the rebuilt text differs from the one string in anything but whitespace."""
+    try:
+        from ApplicationServices import (
+            AXTextMarkerRangeCopyEndMarker,
+            AXTextMarkerRangeCopyStartMarker,
+            AXTextMarkerRangeCreate,
+            AXUIElementCopyAttributeValue,
+            AXUIElementCopyParameterizedAttributeValue,
+        )
+
+        if _own_element(element):
+            return None
+        err, markers = AXUIElementCopyAttributeValue(element, "AXSelectedTextMarkerRange", None)
+        if err or markers is None:
+            return None
+        err, whole = AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange", markers, None)
+        if err or not isinstance(whole, str) or not whole.strip():
+            return None
+        target = len(_squeezed(whole))
+        cur, end = AXTextMarkerRangeCopyStartMarker(markers), AXTextMarkerRangeCopyEndMarker(markers)
+        deadline = time.monotonic() + _LINE_WALK_MAX_SECONDS
+        pieces: list[str] = []
+        done = 0  # squeezed length of the pieces so far
+        while True:
+            if len(pieces) >= _LINE_WALK_MAX_LINES or time.monotonic() > deadline:
+                log.debug("line walk over budget after lines=%d", len(pieces))
+                return None
+            err, nxt = AXUIElementCopyParameterizedAttributeValue(element, "AXNextLineEndTextMarkerForTextMarker", cur, None)
+            if err or nxt is None or _marker_bytes(nxt) == _marker_bytes(cur):
+                return None
+            line_range = AXTextMarkerRangeCreate(None, cur, nxt)
+            err, piece = AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange", line_range, None)
+            if err or not isinstance(piece, str) or not piece:
+                return None
+            size = len(_squeezed(piece))
+            if done + size >= target:
+                # The line end reaches the selection's end or passes it: the last piece stops there.
+                last_range = AXTextMarkerRangeCreate(None, cur, end)
+                err, piece = AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange", last_range, None)
+                if err or not isinstance(piece, str) or not piece:
+                    return None
+                pieces.append(str(piece))
+                break
+            pieces.append(str(piece))
+            done += size
+            cur = nxt
+        text = _join_lines(pieces)
+        if _squeezed(text) != _squeezed(str(whole)):
+            log.debug("line walk does not match the selection, lines=%d", len(pieces))
+            return None
+        log.debug("selection read line by line, lines=%d", len(pieces))
+        return text
+    except Exception:
+        log.debug("line walk failed", exc_info=True)
+        return None
+
+
 def ax_selected_text() -> str | None:
-    """Ask the Accessibility API for the focused element's selection. Works in most native
-    apps and browsers, returns None where the app doesn't expose it (then we fall back to ⌘C)."""
-    return ax_selection().text or None
+    """Ask the Accessibility API for the focused element's selection, to be read aloud. Works
+    in most native apps and browsers, returns None where the app doesn't expose it (then we
+    fall back to ⌘C). Web content is read line by line, so its line breaks survive; the
+    selection watcher uses the cheaper ax_selection()."""
+    try:
+        focused = _focused_element()
+        if focused is None:
+            return None
+        selection = _read_selection(focused)
+        if selection.supported:
+            _note_answered(ax_pid(focused))
+        if not selection.text:
+            return None
+        return _marker_lines_text(focused) or selection.text
+    except Exception:
+        log.debug("AX selection lookup failed", exc_info=True)
+        return None
 
 
 _FILE_VIEW = re.compile(r"/file/(u/\d+/)?d/[^/]+/(view|preview)")
