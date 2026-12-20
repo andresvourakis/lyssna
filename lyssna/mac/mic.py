@@ -36,9 +36,11 @@ from ..dictation.recorder import RecorderError
 log = logging.getLogger("lyssna.mac.mic")
 
 TAP_FRAMES = 1024     # a hint; macOS often delivers bigger buffers (about 0.1 s)
-# A live start delivers its first buffer 100 to 140 ms after start (measured on the built-in
-# microphone and on AirPods). No buffer by this time means the engine is dead and is restarted.
-FIRST_BUFFER_SECONDS = 0.4
+# A live start delivers its first buffer 100 to 200 ms after start (measured on the built-in
+# microphone and on AirPods; up to 300 ms counted from before open()). No buffer by this time
+# means the engine is dead and is restarted. Twice the slowest live start seen, because a
+# needless restart costs the user the audio spoken so far.
+FIRST_BUFFER_SECONDS = 0.6
 RESTARTS = 2          # dead engines replaced per open() before the recording ends as a lost device
 
 

@@ -325,7 +325,7 @@ def test_a_silent_start_is_restarted_with_the_same_sink_at_the_new_rate(world, c
     world.engines[1].deliver()
     assert sink.rates == [24000.0, 24000.0]
     assert sink.lost == 0
-    assert "no sound from the microphone after 0.4 s; starting it again (restart 1)" in caplog.text
+    assert "no sound from the microphone after 0.6 s; starting it again (restart 1)" in caplog.text
     world.fire()  # the second engine's watchdog: it gave sound, so nothing happens
     assert len(world.engines) == 2
 
