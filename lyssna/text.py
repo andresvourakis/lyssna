@@ -144,12 +144,14 @@ def _blocks(text: str) -> list[list[_Unit]]:
                 units.append(_Unit(unit + ".", "title?" if title else ("item" if kind == "item" else "line")))
         if units:
             paragraphs.append(units)
-    # A short unpunctuated line is a title unless it is the very last thing in the text ("Thanks").
+    # A short unpunctuated line is a title when it opens its paragraph or follows another title
+    # (a title with a date line under it), unless it is the very last thing in the text ("Thanks").
     for i, units in enumerate(paragraphs):
         for j, unit in enumerate(units):
             if unit.kind == "title?":
                 last = i == len(paragraphs) - 1 and j == len(units) - 1
-                unit.kind = "line" if last else "title"
+                opens = j == 0 or units[j - 1].kind == "title"
+                unit.kind = "title" if opens and not last else "line"
     return paragraphs
 
 
