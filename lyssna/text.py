@@ -114,6 +114,7 @@ def _clean_unit(kind: str, raw: str) -> str:
 def _blocks(text: str) -> list[list[_Unit]]:
     """Paragraphs (split at blank lines), each a list of units split at hard line breaks."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\u200b", " ")  # a zero-width space marks a word boundary; the other marks sit inside words
     text = _ZERO_WIDTH.sub("", text).translate(_LINE_SEPARATORS)
     text = _GLUED_BULLET.sub("\n", text)
     text = _ANSI.sub("", text)

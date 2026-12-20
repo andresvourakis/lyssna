@@ -190,7 +190,7 @@ def test_glued_bullets_start_their_own_chunks():
 def test_line_separator_characters_split_lines():
     assert clean("First line of text\u2028Second line of text") == "First line of text.\nSecond line of text."
     assert clean("One paragraph here.\u2029Another paragraph here.") == "One paragraph here.\n\nAnother paragraph here."
-    assert clean("zero\u200bwidth\ufeff gone") == "zerowidth gone."
+    assert clean("zero\u200bwidth\ufeff gone") == "zero width gone."  # a zero-width space is a word boundary
 
 
 def test_spaced_bullet_stays_an_inline_separator():
