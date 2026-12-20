@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from . import host, usage
 from .cache import AudioCache
 from .providers.base import Audio, Provider, ProviderError, error_summary
-from .text import prepare, preview
+from .text import plan, preview
 
 log = logging.getLogger("lyssna.player")
 
@@ -29,6 +29,7 @@ SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0]  # presets in the m
 class Session:
     chunks: list[str]
     provider: Provider
+    pauses: list[float] = field(default_factory=list)  # seconds of silence after each chunk at 1.0x
     audio: dict[int, Audio] = field(default_factory=dict)
     errors: dict[int, str] = field(default_factory=dict)
     cond: threading.Condition = field(default_factory=threading.Condition)
@@ -83,7 +84,7 @@ class Reader:
     # ----- public controls -------------------------------------------------
 
     def speak(self, text: str) -> bool:
-        chunks = prepare(text)
+        chunks, pauses = plan(text)
         if not chunks:
             self._set(state="idle", error="Nothing to read")
             return False
@@ -94,7 +95,7 @@ class Reader:
             return False
         with self._lock:
             self.stop()
-            session = Session(chunks=chunks, provider=provider)
+            session = Session(chunks=chunks, pauses=pauses, provider=provider)
             self._session = session
             self._sessions += 1
             self.status = Status(state="loading", total=len(chunks), speed=self.speed, provider=provider.describe(),
@@ -125,8 +126,8 @@ class Reader:
                     old.player.stop()
                 except Exception:
                     pass
-            session = Session(chunks=old.chunks, provider=provider, index=old.index, paused=old.paused,
-                              durations=dict(old.durations))
+            session = Session(chunks=old.chunks, pauses=old.pauses, provider=provider, index=old.index,
+                              paused=old.paused, durations=dict(old.durations))
             self._session = session
             prev = self.status
             self.status = Status(state="paused" if session.paused else "loading", index=session.index + 1,
@@ -403,8 +404,27 @@ class Reader:
                 i = max(0, min(n - 1, i + session.skip))
                 session.skip = 0
                 continue
+            if i < n - 1 and not session.stop.is_set():
+                self._wait_gap(session, session.pauses[i] if i < len(session.pauses) else 0.0)
+                if session.stop.is_set():
+                    break
+                if session.skip:  # skipped during the silence: same as skipping at the end of the sentence
+                    i = max(0, min(n - 1, i + session.skip))
+                    session.skip = 0
+                    continue
+                if session.start_offset > 0:  # scrubbed back into the sentence that just ended
+                    continue
             i += 1
         self._finish(session)
+
+    def _wait_gap(self, session: Session, seconds: float) -> None:
+        """The silence after a sentence (`seconds` at 1.0x, scaled by speed). Ends early on stop,
+        skip, pause (the next sentence then starts paused) or a seek into the sentence just played."""
+        end = time.monotonic() + seconds / (self.speed or 1.0)
+        while time.monotonic() < end:
+            if session.stop.is_set() or session.skip != 0 or session.paused or session.start_offset > 0:
+                return
+            time.sleep(0.02)
 
     def _raw_durations(self, session: Session) -> list[float]:
         """Seconds per chunk at 1.0x. Unplayed chunks are estimated from the
