@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.5
+
+- On the Mac, a dictation with AirPods or another Bluetooth headset no
+  longer ends with nothing written. The microphone could start without
+  giving any sound, and Lyssna dropped the recording without a word. Lyssna
+  now notices within a second and starts the microphone again. If no sound
+  comes at all, it says "The microphone stopped. Check your sound input."
+
 ## 0.6.4
 
 - Reading aloud now pauses where the text does, on the Mac and on Windows.
