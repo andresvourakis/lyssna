@@ -29,6 +29,7 @@ import dataclasses
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 import numpy as np
@@ -43,6 +44,7 @@ MIN_SECONDS = 0.3      # shorter than this is a slip of the finger, not a dictat
 SILENCE_PEAK = 0.002   # a recording that never gets louder than this (about -54 dBFS) is silent
 UNDO_SECONDS = 5.0     # how long a cancelled recording can be brought back
 NOTICE_SECONDS = 3.0   # how long other notices stay
+NO_SOUND_HELD = 1.0    # held longer than this and still no audio at all: the microphone gave nothing
 
 CANCELLED = "Transcript cancelled"
 COPIED = f"Copied. Press {host.PASTE_SHORTCUT} to paste"
@@ -74,6 +76,7 @@ class DictationSession:
         timer: Callable[[float, Callable[[], None]], object] | None = None,
         undo_seconds: float = UNDO_SECONDS,
         notice_seconds: float = NOTICE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.pipeline = pipeline
         self.recorder = recorder
@@ -86,6 +89,8 @@ class DictationSession:
         self.mic_status, self.request_mic = mic_status, request_mic
         self.timer = timer or _timer
         self.undo_seconds, self.notice_seconds = undo_seconds, notice_seconds
+        self.clock = clock
+        self._started_at = 0.0          # clock() when the current recording began
         self.last_result: DictationResult | None = None
         self._status = DictationStatus()
         self._observers: list[Callable[[DictationStatus], None]] = []
@@ -171,6 +176,7 @@ class DictationSession:
                 return False
             self._undo, self._undo_token = None, None
             epoch = self._apply(state="recording", session=self._status.session + 1, seconds=0.0)
+            self._started_at = self.clock()
         self._emit()
         if self.watcher is not None:
             self.watcher.stop()
@@ -183,9 +189,10 @@ class DictationSession:
 
     def stop(self) -> None:
         """Finish recording and process the audio."""
+        held = self.clock() - self._started_at
         epoch = self._from(_RECORDING, state="working")
         if epoch is not None:
-            self._jobs.put(lambda: self._stopped(epoch))
+            self._jobs.put(lambda: self._stopped(epoch, held))
 
     def cancel(self, quiet: bool = False) -> None:
         """Drop the recording. Quietly (a tap, a shortcut) it just ends; otherwise a notice
@@ -303,9 +310,14 @@ class DictationSession:
         except Exception:
             log.exception("pipeline warm-up failed")
 
-    def _stopped(self, epoch: int) -> None:
+    def _stopped(self, epoch: int, held: float = 0.0) -> None:
         samples = self.recorder.stop()
-        self._finish(samples, epoch, mic_stopped=getattr(self.recorder, "ended_by", None) == "device")
+        mic_stopped = getattr(self.recorder, "ended_by", None) == "device"
+        if not mic_stopped and samples.size == 0 and held > NO_SOUND_HELD:
+            # Recording for over a second and not one buffer: the microphone ran but gave no sound.
+            log.info("the microphone gave no sound in %.1f s of recording", held)
+            mic_stopped = True
+        self._finish(samples, epoch, mic_stopped=mic_stopped)
 
     def _level(self, level: float) -> None:
         self._from(_RECORDING, level=level, seconds=self.recorder.seconds())

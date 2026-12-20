@@ -17,7 +17,11 @@ and build a fresh engine next time. AVFoundation loads inside the functions.
 The engine's input unit is bound to the system's default input device by hand. Left alone,
 AVAudioEngine reaches the microphone through a private device that joins the default input
 and output, and once a Bluetooth headset has come and gone that device stays broken for the
-whole process: every start fails with avfaudio error 560227702 ('!dev') until a restart."""
+whole process: every start fails with avfaudio error 560227702 ('!dev') until a restart.
+
+A start can also succeed and then deliver nothing: with AirPods as the input, an engine built
+while the headset's microphone is idle can start cleanly and never call its tap. So every start
+is watched, and an engine that gives no sound is replaced (see EngineInput)."""
 
 from __future__ import annotations
 
@@ -32,6 +36,19 @@ from ..dictation.recorder import RecorderError
 log = logging.getLogger("lyssna.mac.mic")
 
 TAP_FRAMES = 1024     # a hint; macOS often delivers bigger buffers (about 0.1 s)
+# A live start delivers its first buffer 100 to 140 ms after start (measured on the built-in
+# microphone and on AirPods). No buffer by this time means the engine is dead and is restarted.
+FIRST_BUFFER_SECONDS = 0.4
+RESTARTS = 2          # dead engines replaced per open() before the recording ends as a lost device
+
+
+def _watchdog(delay: float, fn: Callable[[], None]) -> threading.Timer:
+    """A daemon timer calling fn after `delay` seconds; tests replace it to fire by hand."""
+    t = threading.Timer(delay, fn)
+    t.daemon = True
+    t.name = "lyssna-mic-watchdog"
+    t.start()
+    return t
 
 
 def _default_input() -> int:
@@ -107,7 +124,22 @@ class EngineInput:
 
     The input unit is bound to the default input device at build (see the module docstring),
     so the engine no longer follows a change of default input by itself: open() and warm()
-    build a new one when the default input is not the device the engine was bound to."""
+    build a new one when the default input is not the device the engine was bound to.
+
+    A start that succeeds is not proof of sound. Measured on AirPods: an engine built while the
+    headset's microphone is idle reads 48000 Hz, starts in about 25 ms, reports itself running,
+    and never delivers a buffer (3 of 10 starts in probes); one built about 1 s later reads the
+    device's real 24000 Hz and works. Kept and started again, such an engine fails with avfaudio
+    -10868. So open() returns at once after a successful start, as before, and a watchdog checks
+    FIRST_BUFFER_SECONDS later that a buffer has arrived. If none has, the engine is dropped and
+    a new one is built and started for the same recording (at most RESTARTS times); its chunks
+    carry its own rate, which the recorder handles as a rate change. If the last one is silent
+    too, or a restart fails, the recording ends as if the device had gone (on_lost). An engine
+    that delivered nothing during a recording is dropped at close() rather than kept.
+
+    Threads: open() runs on the dictation worker and warm() on a warm-up thread, so the engine
+    was never built on the main thread; the watchdog builds on its own thread the same way, under
+    the same lock."""
 
     def __init__(self):
         self._engine = None
@@ -117,6 +149,10 @@ class EngineInput:
         self._sink: Callable[[np.ndarray, float], None] | None = None
         self._on_lost: Callable[[], None] | None = None
         self._lock = threading.RLock()  # a device change can be announced from inside engine.stop()
+        self._heard = True     # the engine delivered a buffer since its last start (True before any start)
+        self._opened = 0       # bumps on every open() and close(); a watchdog from an older one does nothing
+        self._restarts = 0     # silent engines replaced during the current open()
+        self._timer: threading.Timer | None = None
 
     def _build(self) -> None:
         from AVFoundation import AVAudioEngine, AVAudioEngineConfigurationChangeNotification
@@ -148,6 +184,8 @@ class EngineInput:
             frames = int(buffer.frameLength())
             if sink is None or frames <= 0:
                 return
+            if self._engine is engine:
+                self._heard = True
             data = buffer.floatChannelData()
             if data is None:
                 return
@@ -165,10 +203,12 @@ class EngineInput:
             if engine.isRunning():
                 return
             with self._lock:
+                if self._engine is not engine:
+                    return  # an engine already replaced (a silent one restarted): not this recording's
                 was_open = self._sink is not None
                 self._sink = None
-                if self._engine is engine:
-                    self._forget_engine()
+                self._cancel_watchdog()
+                self._forget_engine()
                 on_lost = self._on_lost
             if was_open and on_lost is not None:
                 on_lost()
@@ -212,25 +252,78 @@ class EngineInput:
 
     def open(self, on_chunk: Callable[[np.ndarray, float], None], on_lost: Callable[[], None]) -> float:
         with self._lock:
+            self._cancel_watchdog()
+            self._opened += 1
+            self._restarts = 0
             self._drop_if_moved()
             self._on_lost = on_lost
             for attempt in (1, 2):  # a failed start gets one more try on a fresh engine
                 if self._engine is None:
                     self._build()
                 self._sink = on_chunk
+                self._heard = False
                 ok, err = self._engine.startAndReturnError_(None)
                 if ok:
+                    self._arm()
                     return self._rate
                 self._sink = None
                 self._forget_engine()
                 log.warning("microphone did not start (attempt %d): %s", attempt, _describe(err))
             raise RecorderError("The microphone could not start")
 
+    def _arm(self) -> None:
+        """Check FIRST_BUFFER_SECONDS from now that the engine just started has given sound."""
+        opened = self._opened
+        self._timer = _watchdog(FIRST_BUFFER_SECONDS, lambda: self._check(opened))
+
+    def _cancel_watchdog(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _check(self, opened: int) -> None:
+        """The watchdog: restart an engine that started but gave no sound, or give up on it."""
+        with self._lock:
+            if opened != self._opened or self._sink is None or self._heard:
+                return  # closed, lost, reopened, or the sound is there
+            self._timer = None
+            if self._restarts < RESTARTS:
+                self._restarts += 1
+                log.info("no sound from the microphone after %.1f s; starting it again (restart %d)",
+                         FIRST_BUFFER_SECONDS, self._restarts)
+                self._forget_engine()
+                err = None
+                try:
+                    self._build()
+                    self._heard = False
+                    ok, err = self._engine.startAndReturnError_(None)
+                except Exception:
+                    log.debug("restarting the microphone failed", exc_info=True)
+                    ok = False
+                if ok:
+                    self._arm()
+                    return
+                log.warning("the microphone did not start again (restart %d): %s; ending the recording",
+                            self._restarts, _describe(err))
+            else:
+                log.warning("no sound from the microphone after %d restarts; ending the recording", RESTARTS)
+            self._sink = None
+            self._forget_engine()
+            on_lost = self._on_lost
+        if on_lost is not None:
+            on_lost()
+
     def close(self) -> None:
         with self._lock:
+            self._cancel_watchdog()
+            self._opened += 1
             self._sink = None
             engine = self._engine
             if engine is None:
+                return
+            if not self._heard:
+                log.info("the microphone gave no sound this recording; building a new engine next time")
+                self._forget_engine()
                 return
             try:
                 engine.stop()     # releases the microphone; the indicator goes off

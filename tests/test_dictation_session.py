@@ -86,7 +86,7 @@ class Timers:
 
 @pytest.fixture
 def make():
-    def build(recorder=None, pipeline=None, outcome="pasted", mic="granted", auto_learn=True):
+    def build(recorder=None, pipeline=None, outcome="pasted", mic="granted", auto_learn=True, clock=None):
         parts = {
             "recorder": recorder or FakeRecorder(),
             "pipeline": pipeline or FakePipeline(),
@@ -114,6 +114,7 @@ def make():
             on_failed=lambda samples, message: parts["failed"].append((samples, message)),
             mic_status=lambda: mic, request_mic=lambda cb: parts["asked"].append(cb),
             timer=parts["timers"],
+            **({"clock": clock} if clock else {}),
         )
         s.subscribe(lambda st: parts["states"].append(st))
         parts["session"] = s
@@ -595,3 +596,42 @@ def test_paste_text_uses_the_inserter_and_says_when_it_copied(make):
     assert s.paste_text("  ") is False
     s.start()
     assert s.paste_text("Again.") is False
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_holding_over_a_second_with_no_sound_at_all_says_the_microphone_stopped(make, caplog):
+    clock = Clock()
+    p = make(recorder=FakeRecorder(samples=np.zeros(0, dtype=np.float32)), clock=clock)
+    s = p["session"]
+    caplog.set_level(logging.INFO)
+    s.start()
+    settle(s)
+    clock.now += 41.0
+    s.stop()
+    settle(s)
+    assert s.state == "notice" and s.status.message == session_mod.MIC_STOPPED
+    assert "the microphone gave no sound" in caplog.text
+    assert p["pipeline"].runs == [] and p["pasted"] == []
+
+
+@pytest.mark.parametrize("held, samples", [
+    (0.2, np.zeros(0, dtype=np.float32)),       # a tap: nothing captured, and that is fine
+    (5.0, np.zeros(16000, dtype=np.float32)),   # audio that is silent: the room was quiet
+])
+def test_a_tap_or_a_quiet_room_still_ends_quietly(make, held, samples):
+    clock = Clock()
+    p = make(recorder=FakeRecorder(samples=samples), clock=clock)
+    s = p["session"]
+    s.start()
+    settle(s)
+    clock.now += held
+    s.stop()
+    settle(s)
+    assert states(p) == ["recording", "working", "idle"]
