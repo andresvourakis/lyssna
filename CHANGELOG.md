@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.4
+
+- Reading aloud now pauses where the text does, on the Mac and on Windows.
+  A title, each item in a list and each line that stands alone is read as
+  its own sentence, with a short silence after it. Before, a list without
+  full stops was read as one run and could be cut in the middle of an item.
+- On the Mac, text selected in Chrome keeps its line breaks. Chrome hands a
+  selection to Lyssna as one run of text, so titles and list items arrived
+  glued together. Lyssna now reads the selection line by line.
+
 ## 0.6.3
 
 - On the Mac, dictation works again after AirPods or another Bluetooth

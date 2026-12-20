@@ -20,6 +20,10 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.6.4": (
+        "Reading aloud pauses after a title, after each item in a list and after each line that stands alone.",
+        "On the Mac, text selected in Chrome keeps its line breaks, so a list is read item by item.",
+    ),
     "0.6.3": (
         "On the Mac, dictation works again after AirPods or another Bluetooth headset connects and disconnects.",
     ),
