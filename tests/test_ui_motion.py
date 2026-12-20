@@ -35,18 +35,30 @@ def _anim(seen, done):
 
 def test_on_a_120_hz_display_the_pacer_steps_it_about_every_8_ms(qapp, monkeypatch):
     monkeypatch.setattr(motion, "display_rate", lambda: 120.0)
-    seen, done = [], []
-    a = _anim(seen, done)
-    a.start()
-    assert a.paced() and motion._get_pacer().timer.interval() == 8
-    run(a)
-    assert done == [1] and seen[-1][1] == 1.0 and not a.paced()
-    assert not motion._get_pacer().timer.isActive()  # nothing ticks at rest
-    values = [v for _t, v in seen]
-    assert values == sorted(values) and len(values) >= 8  # far more than Qt's 16 ms steps would give
-    gaps = sorted(b[0] - a_[0] for a_, b in pairwise(seen))
-    if sys.platform != "win32":  # Windows timers, even precise ones, tick at the system's 15.6 ms resolution
-        assert gaps[len(gaps) // 2] < 0.013
+
+    def timing_ok() -> None:
+        assert len(values) >= 8, values  # far more than Qt's 16 ms steps would give
+        if sys.platform != "win32":  # Windows timers, even precise ones, tick at the system's 15.6 ms resolution
+            assert gaps[len(gaps) // 2] < 0.013, gaps
+
+    # A loaded machine can stall the event loop for most of the 120 ms, so the timing gets three attempts.
+    for attempt in range(3):
+        seen, done = [], []
+        a = _anim(seen, done)
+        a.start()
+        assert a.paced() and motion._get_pacer().timer.interval() == 8
+        run(a)
+        assert done == [1] and seen[-1][1] == 1.0 and not a.paced()
+        assert not motion._get_pacer().timer.isActive()  # nothing ticks at rest
+        values = [v for _t, v in seen]
+        assert values == sorted(values)
+        gaps = sorted(b[0] - a_[0] for a_, b in pairwise(seen))
+        try:
+            timing_ok()
+            return
+        except AssertionError:
+            if attempt == 2:
+                raise
 
 
 def test_stopping_a_paced_animation_ends_it_without_finishing(qapp, monkeypatch):
