@@ -75,7 +75,11 @@ BUFFER_FRAMES = 2048
 # microphone is not going to give any and is opened again. The margin is wide because a needless
 # restart costs the user the audio spoken so far.
 FIRST_BUFFER_SECONDS = 0.6
-RESTARTS = 2          # silent starts replaced per open() before the recording ends as a lost device
+RESTARTS = 2          # captures replaced per open() before the recording ends as a lost device
+# An input that goes away or stops being the default before the recording has this much sound is
+# replaced by the new default input. macOS is still moving the default input for a moment after a
+# headset is taken off, and a recording started then would otherwise end at once.
+START_GRACE_SECONDS = 1.0
 
 
 def _watchdog(delay: float, fn: Callable[[], None]) -> threading.Timer:
@@ -309,7 +313,8 @@ class EngineInput:
     has, the device is let go, looked up and opened again for the same recording (at most
     RESTARTS times); its chunks carry its own rate, which the recorder handles as a rate change.
     If the last one is silent too, or a restart fails, the recording ends as if the device had
-    gone (on_lost).
+    gone (on_lost). An input that changes before the recording has START_GRACE_SECONDS of sound
+    is replaced the same way, within the same limit.
 
     Threads: open(), close(), the watchdog and the worker take the same lock. The worker holds
     it while on_chunk runs, and not while on_lost runs."""
@@ -320,8 +325,8 @@ class EngineInput:
         self._sink: Callable[[np.ndarray, float], None] | None = None
         self._on_lost: Callable[[], None] | None = None
         self._lock = threading.RLock()  # close() can be called from inside on_chunk
-        self._opened = 0       # bumps on every open() and close(); a watchdog from an older one does nothing
-        self._restarts = 0     # silent starts replaced during the current open()
+        self._restarts = 0     # captures replaced during the current open()
+        self._received = 0.0   # seconds of sound received during the current open(), over all its captures
         self._timer: threading.Timer | None = None
 
     def warm(self) -> None:
@@ -330,8 +335,7 @@ class EngineInput:
     def open(self, on_chunk: Callable[[np.ndarray, float], None], on_lost: Callable[[], None]) -> float:
         with self._lock:
             self._end()
-            self._opened += 1
-            self._restarts = 0
+            self._restarts, self._received = 0, 0.0
             self._sink, self._on_lost = on_chunk, on_lost
             self._events = queue.SimpleQueue()
             threading.Thread(target=self._run, args=(self._events,), daemon=True, name="lyssna-mic").start()
@@ -348,7 +352,6 @@ class EngineInput:
 
     def close(self) -> None:
         with self._lock:
-            self._opened += 1
             self._end()
 
     def _start(self) -> float:
@@ -356,8 +359,7 @@ class EngineInput:
         capture = _Capture(self._events)
         capture.start()
         self._capture = capture
-        opened = self._opened
-        self._timer = _watchdog(FIRST_BUFFER_SECONDS, lambda: self._check(opened))
+        self._timer = _watchdog(FIRST_BUFFER_SECONDS, lambda: self._check(capture))
         return capture.format.rate
 
     def _release(self) -> None:
@@ -394,34 +396,46 @@ class EngineInput:
                     continue
             with self._lock:  # held while the sink runs, so nothing arrives once close() has returned
                 if capture is not self._capture:
-                    continue  # closed, or a silent start already replaced
+                    continue  # closed, or already replaced
                 if chunk is not None:
                     capture.count(chunk, fmt, when)
+                    self._received += chunk.size / fmt.rate
                     try:
                         self._sink(chunk, fmt.rate)
                     except Exception:
                         log.exception("handling a microphone buffer failed")
                     continue
-                on_lost = self._end()
+                if self._received >= START_GRACE_SECONDS:
+                    on_lost = self._end()
+                else:
+                    on_lost = self._replace("the input changed as the recording started; opening the new one",
+                                            "the input kept changing as the recording started")
+            if on_lost is not None:
+                on_lost()
+
+    def _check(self, capture: _Capture) -> None:
+        """The watchdog of one capture: replace it if it started but gave no sound."""
+        with self._lock:
+            if capture is not self._capture or capture.heard:
+                return  # closed, lost, already replaced, or the sound is there
+            on_lost = self._replace(f"no sound from the microphone after {FIRST_BUFFER_SECONDS:.1f} s; starting it again",
+                                    f"no sound from the microphone after {RESTARTS} restarts")
+        if on_lost is not None:
             on_lost()
 
-    def _check(self, opened: int) -> None:
-        """The watchdog: open a microphone that started but gave no sound again, or give up on it."""
-        with self._lock:
-            if opened != self._opened or self._capture is None or self._capture.heard:
-                return  # closed, lost, reopened, or the sound is there
-            self._release()
-            if self._restarts < RESTARTS:
-                self._restarts += 1
-                log.info("no sound from the microphone after %.1f s; starting it again (restart %d)",
-                         FIRST_BUFFER_SECONDS, self._restarts)
-                try:
-                    self._start()
-                    return
-                except Exception as e:
-                    log.warning("the microphone did not start again (restart %d): %s; ending the recording",
-                                self._restarts, e)
-            else:
-                log.warning("no sound from the microphone after %d restarts; ending the recording", RESTARTS)
-            on_lost = self._end()
-        on_lost()
+    def _replace(self, why: str, given_up: str) -> Callable[[], None] | None:
+        """Let the current capture go and open the default input again for the same recording. When
+        that fails, or RESTARTS are used up, the recording ends; returns its on_lost, for the
+        caller to call without the lock."""
+        self._release()
+        if self._restarts >= RESTARTS:
+            log.warning("%s; ending the recording", given_up)
+            return self._end()
+        self._restarts += 1
+        log.info("%s (restart %d)", why, self._restarts)
+        try:
+            self._start()
+            return None
+        except Exception as e:
+            log.warning("the microphone did not start again (restart %d): %s; ending the recording", self._restarts, e)
+            return self._end()

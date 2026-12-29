@@ -182,6 +182,10 @@ class Sink:
         self.lost += 1
 
 
+# Enough sound that the recording is past START_GRACE_SECONDS.
+A_SECOND = (np.full(48000, 0.5, dtype=np.float32), 1)
+
+
 def wait_for(condition):
     deadline = time.monotonic() + 2
     while not condition():
@@ -357,7 +361,7 @@ def remove_device(ca):
 def test_a_lost_device_ends_the_recording_once(ca, change):
     sink = Sink()
     inp = opened(sink)
-    ca.deliver()
+    ca.deliver(A_SECOND)
     change(ca)
     wait_for(lambda: sink.lost)
     time.sleep(0.02)
@@ -367,6 +371,82 @@ def test_a_lost_device_ends_the_recording_once(ca, change):
     assert sink.lost == 1 and len(ca.opened) == 1
     assert inp.open(sink.chunk, sink.on_lost) == 24000.0  # the next recording uses the new default
     inp.close()
+
+
+@pytest.mark.parametrize("change", [change_default, remove_device])
+def test_a_change_as_the_recording_starts_is_followed(ca, caplog, change):
+    sink = Sink()
+    with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+        inp = opened(sink)
+        first_timer = ca.timers[0]
+        ca.deliver()
+        change(ca)
+        wait_for(lambda: len(ca.opened) == 2)
+        settle(inp)
+    assert [device for device, _, _ in ca.opened] == [BUILT_IN, HEADSET]
+    assert len(ca.running) == 1 and len(ca.procs) == 1
+    first_timer.fn()  # the first capture's watchdog, late: the new capture gets its own time
+    assert len(ca.opened) == 2
+    ca.deliver(to=0)  # a late cycle of the first device
+    ca.deliver()
+    wait_for(lambda: len(sink.chunks) == 2)
+    settle(inp)
+    assert sink.rates == [48000.0, 24000.0] and sink.lost == 0
+    assert "the input changed as the recording started; opening the new one (restart 1)" in caplog.text
+    inp.close()
+    assert ca.let_go
+
+
+def test_an_input_that_keeps_changing_ends_the_recording_once(ca, caplog):
+    sink = Sink()
+    inp = opened(sink)
+    for n in range(mic.RESTARTS):
+        ca.default = HEADSET if n % 2 == 0 else BUILT_IN
+        ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+        wait_for(lambda n=n: len(ca.opened) == n + 2)
+        settle(inp)
+        assert sink.lost == 0
+    ca.default = HEADSET
+    ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+    wait_for(lambda: sink.lost)
+    time.sleep(0.02)
+    assert sink.lost == 1 and len(ca.opened) == 1 + mic.RESTARTS and ca.let_go
+    assert "the input kept changing as the recording started; ending the recording" in caplog.text
+
+
+def test_changes_and_silent_starts_share_the_limit(ca):
+    sink = Sink()
+    inp = opened(sink)
+    ca.fire()
+    change_default(ca)
+    wait_for(lambda: len(ca.opened) == 3)
+    settle(inp)
+    ca.fire()
+    assert sink.lost == 1 and len(ca.opened) == 3 and ca.let_go
+
+
+def test_a_new_input_that_does_not_start_ends_the_recording_once(ca):
+    sink = Sink()
+    opened(sink)
+    ca.start_results = [-1]
+    change_default(ca)
+    wait_for(lambda: sink.lost)
+    time.sleep(0.02)
+    assert sink.lost == 1 and ca.let_go
+
+
+def test_the_sound_of_every_input_counts_toward_the_start(ca):
+    sink = Sink()
+    inp = opened(sink)
+    ca.deliver((A_SECOND[0][:28800], 1))  # 0.6 s
+    change_default(ca)
+    wait_for(lambda: len(ca.opened) == 2)
+    settle(inp)
+    ca.deliver((A_SECOND[0][:12000], 1))  # 0.5 s at the headset's 24000 Hz
+    ca.default = BUILT_IN
+    ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+    wait_for(lambda: sink.lost)
+    assert sink.lost == 1 and len(ca.opened) == 2 and ca.let_go
 
 
 def test_a_default_input_notice_without_a_change_does_nothing(ca):
@@ -383,6 +463,7 @@ def test_on_lost_can_close_the_input(ca):
     lost = []
     inp = EngineInput()
     inp.open(lambda *a: None, lambda: (inp.close(), lost.append(1)))  # what the recorder does
+    ca.deliver(A_SECOND)
     change_default(ca)
     wait_for(lambda: lost)
     assert ca.let_go
@@ -542,6 +623,7 @@ def test_a_lost_device_logs_the_closing_line_once(ca, caplog):
     sink = Sink()
     with caplog.at_level("INFO", logger="lyssna.mac.mic"):
         inp = opened(sink)
+        ca.deliver(A_SECOND)
         change_default(ca)
         wait_for(lambda: sink.lost)
         inp.close()
