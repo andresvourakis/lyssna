@@ -5,6 +5,7 @@ the device does not start, the watchdog that opens a silent microphone again (it
 too and fired by hand), and that nothing stays running or arrives late."""
 
 import ctypes
+import struct
 import threading
 import time
 
@@ -117,8 +118,9 @@ class FakeCoreAudio:
 
     # what the tests make happen
 
-    def deliver(self, *buffers, to=-1):
-        """One IO cycle for the start number `to`: each buffer is (array, channels)."""
+    def deliver(self, *buffers, to=-1, when=None):
+        """One IO cycle for the start number `to`: each buffer is (array, channels). `when` is the
+        cycle's sample time; without it the time stamp says it has none."""
         buffers = buffers or ((np.full(480, 0.5, dtype=np.float32), 1),)
         device, callback, client = self.opened[to]
         data = [x.tobytes() for x, _ in buffers]
@@ -130,7 +132,8 @@ class FakeCoreAudio:
         array = (_AudioBuffer * len(buffers)).from_buffer(raw, _AudioBufferList.mBuffers.offset)
         for i, (_, channels) in enumerate(buffers):
             array[i] = _AudioBuffer(channels, len(data[i]), ctypes.addressof(keep[i]))
-        assert callback(device, None, abl, None, None, None, client) == 0
+        stamp = ctypes.create_string_buffer(struct.pack("<dQdQ24xII", when or 0.0, 0, 0.0, 0, when is not None, 0), 64)
+        assert callback(device, None, abl, ctypes.addressof(stamp), None, None, client) == 0
 
     def notify(self, obj, selector):
         for o, s, callback, client in list(self.listeners):
@@ -461,3 +464,100 @@ def test_the_real_watchdog_timer_fires_on_its_own(ca, monkeypatch):
     opened(sink)
     wait_for(lambda: sink.lost == 1)
     assert len(ca.opened) == 1 + mic.RESTARTS and ca.let_go
+
+
+# -- the closing log line ---------------------------------------------------------------------------
+
+ZEROS = (np.zeros(480, dtype=np.float32), 1)
+
+
+@pytest.fixture
+def closing(ca, caplog):
+    """Record cycles at the given sample times, close, and return the log."""
+    def record(*times, buffer=None):
+        sink = Sink()
+        with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+            inp = opened(sink)
+            for when in times:
+                ca.deliver(*([buffer] if buffer else []), when=when)
+            wait_for(lambda: len(sink.chunks) == len(times))
+            inp.close()
+        return caplog.text
+    return record
+
+
+def test_contiguous_sample_times_are_no_gap(closing):
+    text = closing(*(1000.0 + 480 * i for i in range(100)))
+    assert "microphone closed: device 91, 1.0 s received, 0 gaps\n" in text
+    assert "only silence" not in text  # sound arrived
+
+
+def test_one_frame_of_jitter_is_no_gap(closing):
+    assert "0 gaps\n" in closing(0.0, 481.0, 961.0)
+
+
+def test_lost_audio_is_counted(closing):
+    # 480 frames expected at each step; 2400 (0.05 s) and then 480 (0.01 s) are missing
+    text = closing(0.0, 480.0, 3360.0, 3840.0, 4800.0)
+    assert "2 gaps (0.06 s lost)" in text
+
+
+def test_one_gap_is_singular(closing):
+    assert "1 gap (0.01 s lost)" in closing(0.0, 960.0)
+
+
+def test_cycles_without_a_sample_time_are_no_gap(closing):
+    assert "0 gaps\n" in closing(0.0, None, 48000.0)
+
+
+def test_a_format_change_is_no_gap(ca, caplog):
+    sink = Sink()
+    with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+        inp = opened(sink)
+        ca.deliver(when=0.0)
+        ca.devices[BUILT_IN].rate = 24000.0
+        ca.notify(BUILT_IN, sysaudio._NOMINAL_RATE)
+        ca.deliver(when=90000.0)  # the device's clock starts somewhere else at the new rate
+        ca.deliver(when=90480.0)
+        ca.deliver(when=93360.0)  # and is followed from there: 2400 frames at 24000 Hz are missing
+        wait_for(lambda: len(sink.chunks) == 4)
+        inp.close()
+    assert "1 gap (0.10 s lost)" in caplog.text
+
+
+def test_a_replaced_silent_start_gets_its_own_line_and_is_no_gap(ca, caplog):
+    sink = Sink()
+    with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+        inp = opened(sink)
+        ca.fire()
+        ca.deliver(when=500000.0)
+        wait_for(lambda: sink.chunks)
+        inp.close()
+    assert caplog.text.count("microphone closed") == 2
+    assert caplog.text.count("0.0 s received, 0 gaps\n") == 2
+    assert "only silence" not in caplog.text  # no buffer at all is the watchdog's to report
+
+
+def test_a_lost_device_logs_the_closing_line_once(ca, caplog):
+    sink = Sink()
+    with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+        inp = opened(sink)
+        change_default(ca)
+        wait_for(lambda: sink.lost)
+        inp.close()
+    assert caplog.text.count("microphone closed") == 1
+
+
+def test_an_all_zero_recording_is_noted(closing, caplog):
+    assert "the microphone delivered only silence (every sample zero)" in closing(0.0, 480.0, buffer=ZEROS)
+    assert [r.levelname for r in caplog.records if "only silence" in r.message] == ["WARNING"]
+
+
+def test_zeros_before_the_sound_are_not_noted(ca, caplog):
+    sink = Sink()
+    inp = opened(sink)
+    ca.deliver(ZEROS)
+    ca.deliver()
+    wait_for(lambda: len(sink.chunks) == 2)
+    inp.close()
+    assert "only silence" not in caplog.text

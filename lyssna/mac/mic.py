@@ -63,6 +63,8 @@ from .sysaudio import (
 log = logging.getLogger("lyssna.mac.mic")
 
 _DEFAULT_INPUT = _code(b"dIn ")  # kAudioHardwarePropertyDefaultInputDevice
+_TIME_FLAGS_OFFSET = 56          # of mFlags in an AudioTimeStamp, which starts with mSampleTime
+_SAMPLE_TIME_VALID = 1           # kAudioTimeStampSampleTimeValid
 
 # Frames per buffer asked of the device: about 43 ms at 48 kHz. The IO proc needs Python's lock
 # before the next buffer is due, or that sound is lost. Measured on an M3 Pro with two other
@@ -137,7 +139,10 @@ def _io(device, now, input_data, input_time, output_data, output_time, token) ->
             buffers = [(ctypes.string_at(b.mData, b.mDataByteSize), int(b.mNumberChannels))
                        for b in array if b.mData and b.mDataByteSize]
             if buffers:
-                capture.received(buffers)
+                when = None
+                if input_time and ctypes.c_uint32.from_address(input_time + _TIME_FLAGS_OFFSET).value & _SAMPLE_TIME_VALID:
+                    when = ctypes.c_double.from_address(input_time).value
+                capture.received(buffers, when)
     except Exception:  # never let an exception unwind into Core Audio
         log.debug("the microphone's IO proc failed", exc_info=True)
     return 0
@@ -159,9 +164,12 @@ _listener = _Listener(_property_changed)
 
 class _Capture:
     """The default input device, read once from start() to stop(). `events` is a queue that gets
-    (capture, buffers, format) for every IO cycle and (capture, None, None) when the device is
-    gone or no longer the default input. Core Audio's threads only ever touch that queue and
-    the fields here, never a lock, so stop() can wait for them.
+    (capture, buffers, format, sample time) for every IO cycle and (capture, None, None, None)
+    when the device is gone or no longer the default input. Core Audio's threads only ever touch
+    that queue and the fields here, never a lock, so stop() can wait for them.
+
+    The worker reports each cycle to count(), and report() logs the totals: how much sound came,
+    how much Core Audio dropped because the IO proc was late, and whether it was all zeros.
 
     A start() that fails part-way undoes what it did."""
 
@@ -173,6 +181,11 @@ class _Capture:
         self._token = next(_tokens)
         self._proc: ctypes.c_void_p | None = None  # the IOProcID
         self._listening: list[tuple[int, object]] = []
+        self._seconds = 0.0        # sound received
+        self._gaps = 0             # times the sample clock jumped ahead between two cycles
+        self._lost_seconds = 0.0   # the sound missing in those jumps
+        self._nonzero = False      # some sample was not exactly zero
+        self._expected: tuple[_Format, float] | None = None  # the format and sample time the next cycle should have
 
     def start(self) -> None:
         try:
@@ -222,10 +235,29 @@ class _Capture:
                "AudioObjectAddPropertyListener")
         self._listening.append((obj, address))
 
-    def received(self, buffers: list[tuple[bytes, int]]) -> None:
-        """On Core Audio's real-time thread: queue one cycle's buffers."""
+    def received(self, buffers: list[tuple[bytes, int]], when: float | None) -> None:
+        """On Core Audio's real-time thread: queue one cycle's buffers and its sample time."""
         self.heard = True
-        self._events.put((self, buffers, self.format))
+        self._events.put((self, buffers, self.format, when))
+
+    def count(self, chunk: np.ndarray, fmt: _Format, when: float | None) -> None:
+        """On the worker: add one cycle to the totals."""
+        if when is not None and self._expected is not None and self._expected[0] == fmt:
+            missing = when - self._expected[1]
+            if missing > 1:
+                self._gaps += 1
+                self._lost_seconds += missing / fmt.rate
+        self._expected = None if when is None else (fmt, when + chunk.size)
+        self._seconds += chunk.size / fmt.rate
+        self._nonzero = self._nonzero or bool(chunk.any())
+
+    def report(self) -> None:
+        """Log the totals. Numbers only, never the sound."""
+        lost = f" ({self._lost_seconds:.2f} s lost)" if self._gaps else ""
+        log.info("microphone closed: device %s, %.1f s received, %d gap%s%s",
+                 self.device, self._seconds, self._gaps, "" if self._gaps == 1 else "s", lost)
+        if self._seconds and not self._nonzero:
+            log.warning("the microphone delivered only silence (every sample zero)")
 
     def changed(self) -> None:
         """One of the listened properties changed: see what is true of the device now."""
@@ -234,12 +266,12 @@ class _Capture:
         alive = ctypes.c_uint32(1)
         if _get(self.device, _DEVICE_ALIVE, alive) != 0 or not alive.value:
             log.info("the microphone (device %s) went away", self.device)
-            self._events.put((self, None, None))
+            self._events.put((self, None, None, None))
             return
         default = _default_input()
         if default != self.device:
             log.info("the default input changed from device %s to %s", self.device, default or "none")
-            self._events.put((self, None, None))
+            self._events.put((self, None, None, None))
             return
         try:
             _, asbd = self._stream()
@@ -336,6 +368,7 @@ class EngineInput:
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.stop()
+            capture.report()
 
     def _end(self) -> Callable[[], None] | None:
         """End the recording, if there is one; returns its on_lost."""
@@ -349,7 +382,7 @@ class EngineInput:
     def _run(self, events: queue.SimpleQueue) -> None:
         """The worker of one recording: everything Core Audio's threads queued, in order."""
         while (event := events.get()) is not None:
-            capture, buffers, fmt = event
+            capture, buffers, fmt, when = event
             chunk = None
             if buffers is not None:
                 try:
@@ -363,6 +396,7 @@ class EngineInput:
                 if capture is not self._capture:
                     continue  # closed, or a silent start already replaced
                 if chunk is not None:
+                    capture.count(chunk, fmt, when)
                     try:
                         self._sink(chunk, fmt.rate)
                     except Exception:

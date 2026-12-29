@@ -88,7 +88,7 @@ QT_UNUSED = ["PySide6." + m for m in (
 
 # Qt Multimedia (with its FFmpeg libraries, about 10 MB of the zip) is what the shared Qt player in
 # lyssna/win/audio.py and the Qt microphone in lyssna/win/mic.py use. On the Mac today host.audio
-# and host.mic are lyssna/mac/audio.py (AVAudioPlayer) and lyssna/mac/mic.py (AVAudioEngine), so
+# and host.mic are lyssna/mac/audio.py (AVAudioPlayer) and lyssna/mac/mic.py (Core Audio), so
 # nothing in this bundle imports it. It stays in until the plan decides (Stage 6, by measurement)
 # whether the Mac moves to the shared player; set this to False to leave it out.
 QT_MULTIMEDIA = False  # the Mac plays and records through Apple's frameworks (lyssna/mac/audio.py, mic.py); saves about 10 MB
