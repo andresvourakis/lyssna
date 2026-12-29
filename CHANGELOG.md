@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.6
+
+- On the Mac, dictation no longer stops working after AirPods or another
+  Bluetooth headset has been connected and removed. Until now the
+  microphone could stay silent until Lyssna was restarted. Lyssna now reads
+  the microphone directly, and when the input changes just as a recording
+  starts, it records from the new one.
+
 ## 0.6.5
 
 - On the Mac, a dictation with AirPods or another Bluetooth headset no

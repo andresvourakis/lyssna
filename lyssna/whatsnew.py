@@ -20,6 +20,9 @@ from . import config
 log = logging.getLogger("lyssna.whatsnew")
 
 NOTES: dict[str, tuple[str, ...]] = {
+    "0.6.6": (
+        "On the Mac, dictation no longer stops working after AirPods or another Bluetooth headset has been connected and removed.",
+    ),
     "0.6.5": (
         "On the Mac, dictation with AirPods or another Bluetooth headset no longer ends with nothing written.",
     ),
