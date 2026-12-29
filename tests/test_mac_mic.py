@@ -1,127 +1,32 @@
-"""The Mac microphone (lyssna/mac/mic.py) without a microphone or AVFoundation: fake
-AVFoundation and Foundation modules stand in for the engine and the notification centre, and
-the default-input read and the device bind are faked, so this runs on any OS. Covers the bind
-to the default input, the rebuild when the default input changes, the one retry when the
-engine does not start, and the watchdog that restarts an engine which starts but gives no sound
-(its timer is faked too and fired by hand)."""
+"""The Mac microphone (lyssna/mac/mic.py) without a microphone: a fake Core Audio library stands
+in for the framework behind the ctypes layer, so the real calls, C callbacks and buffer reads run
+on any OS. Covers the formats, the format and device changes mid-recording, the one retry when
+the device does not start, the watchdog that opens a silent microphone again (its timer is faked
+too and fired by hand), and that nothing stays running or arrives late."""
 
-import sys
+import ctypes
+import threading
 import time
-import types
 
 import numpy as np
 import pytest
 
 from lyssna.dictation.recorder import RecorderError
-from lyssna.mac import mic
+from lyssna.mac import mic, sysaudio
 from lyssna.mac.mic import EngineInput
+from lyssna.mac.sysaudio import _ASBD, _FLAG_FLOAT, _FLAG_SIGNED, _LPCM, _AudioBuffer, _AudioBufferList
 
 REAL_WATCHDOG = mic._watchdog  # kept before the fixture replaces it
 
-
-class FakeError:
-    def domain(self):
-        return "com.apple.coreaudio.avfaudio"
-
-    def code(self):
-        return 560227702
+SYSTEM = sysaudio._SYSTEM_OBJECT
+BUILT_IN, HEADSET = 91, 120
+FLOAT, INT = _FLAG_FLOAT, _FLAG_SIGNED
 
 
-class FakeFormat:
-    def __init__(self, rate=48000.0, channels=1):
-        self.rate, self.channels = rate, channels
-
-    def sampleRate(self):
-        return self.rate
-
-    def channelCount(self):
-        return self.channels
-
-
-class FakeChannel:
-    def __init__(self, samples):
-        self.samples = samples
-
-    def as_buffer(self, frames):
-        return self.samples[:frames].tobytes()
-
-
-class FakeBuffer:
-    def __init__(self, frames=480):
-        self.samples = np.full(frames, 0.1, dtype=np.float32)
-
-    def frameLength(self):
-        return len(self.samples)
-
-    def floatChannelData(self):
-        return [FakeChannel(self.samples)]
-
-
-class FakeNode:
-    def __init__(self, calls, rate=48000.0):
-        self.calls = calls
-        self.rate = rate
-        self.tap = None
-
-    def outputFormatForBus_(self, bus):
-        self.calls.append("format")
-        return FakeFormat(self.rate)
-
-    def installTapOnBus_bufferSize_format_block_(self, bus, size, fmt, block):
-        self.calls.append("tap")
-        self.tap = block
-
-    def removeTapOnBus_(self, bus):
-        pass
-
-
-class FakeEngine:
-    def __init__(self, world):
-        self.world = world
-        self.node = FakeNode(world.calls, world.rates.pop(0) if world.rates else 48000.0)
-        self.starts = self.stops = self.prepares = 0
-
-    def deliver(self):
-        """The audio thread hands the tap one buffer."""
-        self.node.tap(FakeBuffer(), None)
-
-    def inputNode(self):
-        return self.node
-
-    def prepare(self):
-        self.prepares += 1
-
-    def isRunning(self):
-        return False
-
-    def startAndReturnError_(self, err):
-        self.starts += 1
-        if self.world.start_results:
-            ok = self.world.start_results.pop(0)
-            return (True, None) if ok else (False, FakeError())
-        return True, None
-
-    def stop(self):
-        self.stops += 1
-
-
-class World:
-    """The fake machine: the engines built, the default input, what the bind returns."""
-
-    def __init__(self):
-        self.engines: list[FakeEngine] = []
-        self.calls: list[str] = []
-        self.default = 91
-        self.bind_result = True
-        self.start_results: list[bool] = []
-        self.rates: list[float] = []     # the rate each new engine reads; 48000 when empty
-        self.timers: list[FakeTimer] = []
-
-    def fire(self):
-        """Fire the watchdog timers due now (as if FIRST_BUFFER_SECONDS had passed)."""
-        due, self.timers = self.timers, []
-        for t in due:
-            t.fire()
+class FakeDevice:
+    def __init__(self, rate=48000.0, channels=1, flags=FLOAT, bits=32):
+        self.rate, self.channels, self.flags, self.bits = rate, channels, flags, bits
+        self.alive = True
 
 
 class FakeTimer:
@@ -137,285 +42,422 @@ class FakeTimer:
             self.fn()
 
 
+class FakeCoreAudio:
+    """The CoreAudio functions the microphone calls, on made-up devices. A device's one input
+    stream has the device's id plus 1000."""
+
+    def __init__(self):
+        self.devices = {BUILT_IN: FakeDevice(), HEADSET: FakeDevice(rate=24000.0)}
+        self.default = BUILT_IN
+        self.start_results: list[int] = []         # the OSStatus of each start; 0 when empty
+        self.procs: dict[int, tuple] = {}          # IOProcID -> (device, callback, client)
+        self.running: list[int] = []               # IOProcIDs started and not stopped
+        self.listeners: list[tuple] = []           # (object, selector, callback, client)
+        self.opened: list[tuple] = []              # every (device, callback, client) ever started
+        self.stops = 0
+        self.timers: list[FakeTimer] = []
+
+    # the functions, called with the arguments ctypes would convert
+
+    def AudioObjectGetPropertyDataSize(self, obj, address, qsize, qualifier, size):
+        assert address._obj.scope == sysaudio._SCOPE_INPUT
+        size._obj.value = 4 if self.devices[obj].channels else 0
+        return 0
+
+    def AudioObjectGetPropertyData(self, obj, address, qsize, qualifier, size, out):
+        selector = address._obj.selector
+        if selector == mic._DEFAULT_INPUT:
+            assert obj == SYSTEM
+            out._obj.value = self.default
+        elif selector == sysaudio._DEVICE_STREAMS:
+            out[0] = obj + 1000
+        elif selector == sysaudio._STREAM_FORMAT:
+            d = self.devices[obj - 1000]
+            ctypes.pointer(out._obj)[0] = _ASBD(d.rate, _LPCM, d.flags, 0, 1, 0, d.channels, d.bits, 0)
+        elif selector == sysaudio._DEVICE_ALIVE:
+            out._obj.value = int(self.devices[obj].alive)
+        else:
+            raise AssertionError(f"unexpected property {selector:#x}")
+        return 0
+
+    def AudioObjectSetPropertyData(self, obj, address, qsize, qualifier, size, value):
+        assert address._obj.selector == sysaudio._BUFFER_FRAME_SIZE
+        return 0
+
+    def AudioObjectAddPropertyListener(self, obj, address, callback, client):
+        self.listeners.append((obj, address._obj.selector, callback, client))
+        return 0
+
+    def AudioObjectRemovePropertyListener(self, obj, address, callback, client):
+        self.listeners.remove((obj, address._obj.selector, callback, client))
+        return 0
+
+    def AudioDeviceCreateIOProcID(self, device, callback, client, proc):
+        proc._obj.value = 7000 + len(self.opened) + len(self.procs)
+        self.procs[proc._obj.value] = (device, callback, client)
+        return 0
+
+    def AudioDeviceDestroyIOProcID(self, device, proc):
+        assert proc.value not in self.running
+        assert self.procs.pop(proc.value)[0] == device
+        return 0
+
+    def AudioDeviceStart(self, device, proc):
+        status = self.start_results.pop(0) if self.start_results else 0
+        self.opened.append(self.procs[proc.value])
+        if status == 0:
+            self.running.append(proc.value)
+        return status
+
+    def AudioDeviceStop(self, device, proc):
+        self.stops += 1
+        if proc.value in self.running:
+            self.running.remove(proc.value)
+        return 0
+
+    # what the tests make happen
+
+    def deliver(self, *buffers, to=-1):
+        """One IO cycle for the start number `to`: each buffer is (array, channels)."""
+        buffers = buffers or ((np.full(480, 0.5, dtype=np.float32), 1),)
+        device, callback, client = self.opened[to]
+        data = [x.tobytes() for x, _ in buffers]
+        keep = [ctypes.create_string_buffer(d, len(d)) for d in data]
+        size = _AudioBufferList.mBuffers.offset + ctypes.sizeof(_AudioBuffer) * len(buffers)
+        raw = ctypes.create_string_buffer(size)
+        abl = ctypes.cast(raw, ctypes.POINTER(_AudioBufferList))
+        abl.contents.mNumberBuffers = len(buffers)
+        array = (_AudioBuffer * len(buffers)).from_buffer(raw, _AudioBufferList.mBuffers.offset)
+        for i, (_, channels) in enumerate(buffers):
+            array[i] = _AudioBuffer(channels, len(data[i]), ctypes.addressof(keep[i]))
+        assert callback(device, None, abl, None, None, None, client) == 0
+
+    def notify(self, obj, selector):
+        for o, s, callback, client in list(self.listeners):
+            if (o, s) == (obj, selector):
+                assert callback(obj, 1, None, client) == 0
+
+    def fire(self):
+        """Fire the watchdog timers due now (as if FIRST_BUFFER_SECONDS had passed)."""
+        due, self.timers = self.timers, []
+        for t in due:
+            t.fire()
+
+    @property
+    def let_go(self):
+        """Nothing runs, and nothing of ours is left on any device."""
+        return not (self.running or self.procs or self.listeners or mic._captures)
+
+
 @pytest.fixture
-def world(monkeypatch):
-    w = World()
-
-    class AVAudioEngine:
-        @staticmethod
-        def alloc():
-            return AVAudioEngine
-
-        @staticmethod
-        def init():
-            engine = FakeEngine(w)
-            w.engines.append(engine)
-            return engine
-
-    class Center:
-        def addObserverForName_object_queue_usingBlock_(self, name, obj, queue, block):
-            return object()
-
-        def removeObserver_(self, observer):
-            pass
-
-    center = Center()
-    avf = types.SimpleNamespace(AVAudioEngine=AVAudioEngine, AVAudioEngineConfigurationChangeNotification="changed")
-    foundation = types.SimpleNamespace(NSNotificationCenter=types.SimpleNamespace(defaultCenter=lambda: center))
-    monkeypatch.setitem(sys.modules, "AVFoundation", avf)
-    monkeypatch.setitem(sys.modules, "Foundation", foundation)
-
-    def bind(node, device):
-        w.calls.append(("bind", device))
-        if isinstance(w.bind_result, Exception):
-            raise w.bind_result
-        return w.bind_result
+def ca(monkeypatch):
+    fake = FakeCoreAudio()
 
     def watchdog(delay, fn):
         t = FakeTimer(delay, fn)
-        w.timers.append(t)
+        fake.timers.append(t)
         return t
 
-    monkeypatch.setattr(mic, "_default_input", lambda: w.default)
-    monkeypatch.setattr(mic, "_bind", bind)
+    monkeypatch.setattr(sysaudio, "_ca", fake)
     monkeypatch.setattr(mic, "_watchdog", watchdog)
-    return w
+    return fake
 
-
-def noop(*args):
-    pass
-
-
-# -- the bind --------------------------------------------------------------------------------
-
-def test_the_input_is_bound_to_the_default_device_before_the_format_is_read(world):
-    inp = EngineInput()
-    assert inp.open(noop, noop) == 48000.0
-    assert world.calls.index(("bind", 91)) < world.calls.index("format")
-    assert inp._device == 91
-
-
-@pytest.mark.parametrize("result", [False, RuntimeError("no")])
-def test_a_failed_bind_leaves_the_engine_unbound_and_working(world, result):
-    world.bind_result = result
-    inp = EngineInput()
-    assert inp.open(noop, noop) == 48000.0
-    assert inp._device == 0
-    assert world.engines[0].starts == 1
-
-
-def test_no_default_input_means_no_bind(world):
-    world.default = 0
-    inp = EngineInput()
-    assert inp.open(noop, noop) == 48000.0
-    assert inp._device == 0
-    assert not any(isinstance(c, tuple) for c in world.calls)
-
-
-def test_bind_reads_the_bool_alone_or_from_a_tuple():
-    class Unit:
-        def __init__(self, result):
-            self.result = result
-
-        def setDeviceID_error_(self, device, err):
-            return self.result
-
-    class Node:
-        def __init__(self, result):
-            self.unit = Unit(result)
-
-        def AUAudioUnit(self):
-            return self.unit
-
-    assert mic._bind(Node(True), 91) is True
-    assert mic._bind(Node((True, None)), 91) is True
-    assert mic._bind(Node((False, object())), 91) is False
-
-
-# -- following the default input ---------------------------------------------------------------
-
-def test_open_rebuilds_when_the_default_input_changed(world):
-    inp = EngineInput()
-    inp.warm()
-    world.default = 120
-    inp.open(noop, noop)
-    assert len(world.engines) == 2
-    assert world.engines[0].starts == 0 and world.engines[1].starts == 1
-    assert inp._device == 120
-
-
-def test_open_keeps_the_engine_when_the_default_input_did_not_change(world):
-    inp = EngineInput()
-    inp.warm()
-    inp.open(noop, noop)
-    world.engines[0].deliver()
-    inp.close()
-    inp.open(noop, noop)
-    assert len(world.engines) == 1
-    assert world.engines[0].starts == 2
-
-
-def test_warm_rebuilds_when_the_default_input_changed(world):
-    inp = EngineInput()
-    inp.warm()
-    world.default = 120
-    inp.warm()
-    assert len(world.engines) == 2
-    assert inp._device == 120
-
-
-def test_an_unbound_engine_is_kept_whatever_the_default_input(world):
-    world.bind_result = False
-    inp = EngineInput()
-    inp.warm()
-    world.default = 120
-    inp.open(noop, noop)
-    assert len(world.engines) == 1
-
-
-# -- a failed start ----------------------------------------------------------------------------
-
-def test_a_failed_start_is_tried_once_more_on_a_fresh_engine(world, caplog):
-    world.start_results = [False, True]
-    inp = EngineInput()
-    with caplog.at_level("WARNING", logger="lyssna.mac.mic"):
-        assert inp.open(noop, noop) == 48000.0
-    assert len(world.engines) == 2
-    assert world.engines[0].starts == 1 and world.engines[1].starts == 1
-    assert inp._sink is noop
-    assert "com.apple.coreaudio.avfaudio 560227702" in caplog.text
-
-
-def test_two_failed_starts_raise_and_clear_the_sink(world):
-    world.start_results = [False, False]
-    inp = EngineInput()
-    with pytest.raises(RecorderError, match="The microphone could not start"):
-        inp.open(noop, noop)
-    assert len(world.engines) == 2
-    assert inp._sink is None
-    assert inp._engine is None
-
-
-# -- an engine that starts but gives no sound ------------------------------------------------------
 
 class Sink:
     def __init__(self):
+        self.chunks: list[np.ndarray] = []
         self.rates: list[float] = []
+        self.threads: set[str] = set()
         self.lost = 0
 
     def chunk(self, samples, rate):
+        self.chunks.append(samples)
         self.rates.append(rate)
+        self.threads.add(threading.current_thread().name)
 
     def on_lost(self):
         self.lost += 1
 
 
-def test_a_silent_start_is_restarted_with_the_same_sink_at_the_new_rate(world, caplog):
-    world.rates = [48000.0, 24000.0]
+def wait_for(condition):
+    deadline = time.monotonic() + 2
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.002)
+
+
+def settle(inp):
+    """Wait until the worker has handled everything queued so far."""
+    wait_for(lambda: inp._events is None or inp._events.empty())
+    time.sleep(0.02)
+
+
+def opened(sink):
+    inp = EngineInput()
+    inp.open(sink.chunk, sink.on_lost)
+    return inp
+
+
+# -- a normal recording -------------------------------------------------------------------------
+
+def test_a_recording_delivers_mono_chunks_at_the_device_rate(ca, caplog):
     sink = Sink()
     inp = EngineInput()
     with caplog.at_level("INFO", logger="lyssna.mac.mic"):
         assert inp.open(sink.chunk, sink.on_lost) == 48000.0
-        assert world.timers[0].delay == mic.FIRST_BUFFER_SECONDS
-        world.fire()  # no buffer from the first engine
-    assert len(world.engines) == 2
-    assert world.engines[0].stops == 1 and world.engines[1].starts == 1
-    assert inp._sink == sink.chunk
-    world.engines[1].deliver()
-    world.engines[1].deliver()
-    assert sink.rates == [24000.0, 24000.0]
-    assert sink.lost == 0
-    assert "no sound from the microphone after 0.6 s; starting it again (restart 1)" in caplog.text
-    world.fire()  # the second engine's watchdog: it gave sound, so nothing happens
-    assert len(world.engines) == 2
+    assert ca.timers[0].delay == mic.FIRST_BUFFER_SECONDS
+    ca.deliver()
+    ca.deliver()
+    wait_for(lambda: len(sink.chunks) == 2)
+    ca.fire()  # the watchdog: there is sound, so nothing happens
+    assert sink.rates == [48000.0, 48000.0] and sink.lost == 0
+    assert sink.chunks[0].dtype == np.float32
+    assert np.array_equal(sink.chunks[0], np.full(480, 0.5, dtype=np.float32))
+    assert sink.threads == {"lyssna-mic"}  # not Core Audio's thread
+    assert len(ca.opened) == 1 and ca.timers == []
+    assert "microphone opened: device 91, 48000 Hz, 1 channel(s)" in caplog.text
+    inp.close()
 
 
-def test_a_live_start_is_not_restarted(world):
+@pytest.mark.parametrize("device, buffers, expected", [
+    (FakeDevice(channels=2), [(np.array([0.5, 0.1, -0.5, -0.1], dtype="<f4"), 2)], [0.3, -0.3]),
+    (FakeDevice(channels=2), [(np.array([0.5, -0.5], dtype="<f4"), 1), (np.array([0.1, -0.1], dtype="<f4"), 1)], [0.3, -0.3]),
+    (FakeDevice(flags=INT, bits=16), [(np.array([16384, -32768], dtype="<i2"), 1)], [0.5, -1.0]),
+    (FakeDevice(flags=INT, bits=32, channels=2), [(np.array([1 << 30, 0, -(1 << 30), 0], dtype="<i4"), 2)], [0.25, -0.25]),
+    (FakeDevice(flags=INT, bits=24), [(np.array([0, 0, 0x40, 0, 0, 0xC0], dtype=np.uint8), 1)], [0.5, -0.5]),
+], ids=["interleaved", "one buffer per channel", "16 bit", "32 bit stereo", "24 bit"])
+def test_every_format_comes_out_as_mono_float32(ca, device, buffers, expected):
+    ca.devices[BUILT_IN] = device
     sink = Sink()
-    inp = EngineInput()
-    inp.open(sink.chunk, sink.on_lost)
-    world.engines[0].deliver()
-    world.fire()
-    assert len(world.engines) == 1 and world.timers == []
-    assert sink.rates == [48000.0] and sink.lost == 0
+    inp = opened(sink)
+    ca.deliver(*buffers)
+    wait_for(lambda: sink.chunks)
+    inp.close()
+    assert sink.chunks[0].dtype == np.float32
+    assert sink.chunks[0] == pytest.approx(expected)
 
 
-def test_two_silent_restarts_end_the_recording_once(world, caplog):
+def test_close_stops_and_destroys_and_nothing_arrives_after_it(ca):
     sink = Sink()
+    inp = opened(sink)
+    ca.deliver()
+    wait_for(lambda: sink.chunks)
+    pending = list(ca.timers)
+    assert ca.running and not ca.let_go
+    inp.close()
+    assert ca.stops == 1 and ca.let_go
+    assert all(t.cancelled for t in pending)
+    ca.deliver()  # a cycle that was already under way
+    time.sleep(0.02)
+    assert len(sink.chunks) == 1 and sink.lost == 0
+    inp.close()  # twice does no harm
+    assert ca.stops == 1
+
+
+def test_close_from_inside_the_chunk_callback(ca):
     inp = EngineInput()
-    inp.open(sink.chunk, sink.on_lost)
+    inp.open(lambda chunk, rate: inp.close(), lambda: None)
+    ca.deliver()
+    wait_for(lambda: ca.let_go)
+
+
+def test_the_worker_ends_with_the_recording(ca):
+    inp = opened(Sink())
+    inp.close()
+    wait_for(lambda: not any(t.name == "lyssna-mic" for t in threading.enumerate()))
+
+
+def test_every_open_reads_the_default_input_again(ca):
+    sink = Sink()
+    inp = opened(sink)
+    inp.close()
+    ca.default = HEADSET
+    assert inp.open(sink.chunk, sink.on_lost) == 24000.0
+    ca.deliver()
+    wait_for(lambda: sink.rates == [24000.0])
+    inp.close()
+    assert [device for device, _, _ in ca.opened] == [BUILT_IN, HEADSET]
+
+
+def test_warm_does_not_touch_the_microphone(ca):
+    EngineInput().warm()
+    assert ca.opened == [] and ca.let_go
+
+
+# -- a start that fails ---------------------------------------------------------------------------
+
+def test_a_failed_start_is_tried_once_more(ca, caplog):
+    ca.start_results = [560227702, 0]
+    inp = EngineInput()
     with caplog.at_level("WARNING", logger="lyssna.mac.mic"):
-        world.fire()
-        world.fire()
+        assert inp.open(lambda *a: None, lambda: None) == 48000.0
+    assert len(ca.opened) == 2 and len(ca.running) == 1 and len(ca.procs) == 1
+    assert "AudioDeviceStart failed with OSStatus 560227702" in caplog.text
+    inp.close()
+    assert ca.let_go
+
+
+def test_two_failed_starts_raise_and_leave_nothing(ca):
+    ca.start_results = [-1, -1]
+    with pytest.raises(RecorderError, match="The microphone could not start"):
+        EngineInput().open(lambda *a: None, lambda: None)
+    assert len(ca.opened) == 2 and ca.let_go and ca.timers == []
+
+
+def test_no_default_input_raises(ca):
+    ca.default = 0
+    with pytest.raises(RecorderError, match="No microphone found"):
+        EngineInput().open(lambda *a: None, lambda: None)
+    assert ca.opened == [] and ca.let_go
+
+
+# -- changes during a recording -------------------------------------------------------------------
+
+@pytest.mark.parametrize("obj, selector", [(BUILT_IN, sysaudio._NOMINAL_RATE), (BUILT_IN + 1000, sysaudio._STREAM_FORMAT)])
+def test_a_format_change_changes_the_delivered_rate(ca, obj, selector):
+    sink = Sink()
+    inp = opened(sink)
+    ca.deliver()
+    ca.devices[BUILT_IN].rate = 16000.0
+    ca.notify(obj, selector)
+    ca.deliver()
+    wait_for(lambda: len(sink.rates) == 2)
+    assert sink.rates == [48000.0, 16000.0] and sink.lost == 0
+    assert len(ca.opened) == 1
+    inp.close()
+
+
+def test_a_format_that_cannot_be_read_keeps_the_last_one(ca, caplog):
+    sink = Sink()
+    inp = opened(sink)
+    ca.devices[BUILT_IN].rate = 0.0  # a device in the middle of a change
+    ca.notify(BUILT_IN, sysaudio._NOMINAL_RATE)
+    ca.deliver()
+    wait_for(lambda: sink.rates == [48000.0])
+    assert "new format could not be read" in caplog.text and sink.lost == 0
+    inp.close()
+
+
+def change_default(ca):
+    ca.default = HEADSET
+    ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+
+
+def remove_device(ca):
+    ca.devices[BUILT_IN].alive = False
+    ca.default = HEADSET
+    ca.notify(BUILT_IN, sysaudio._DEVICE_ALIVE)
+    ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+
+
+@pytest.mark.parametrize("change", [change_default, remove_device])
+def test_a_lost_device_ends_the_recording_once(ca, change):
+    sink = Sink()
+    inp = opened(sink)
+    ca.deliver()
+    change(ca)
+    wait_for(lambda: sink.lost)
+    time.sleep(0.02)
+    assert sink.lost == 1 and len(sink.chunks) == 1  # what was recorded before the change is kept
+    assert ca.let_go
+    ca.fire()
+    assert sink.lost == 1 and len(ca.opened) == 1
+    assert inp.open(sink.chunk, sink.on_lost) == 24000.0  # the next recording uses the new default
+    inp.close()
+
+
+def test_a_default_input_notice_without_a_change_does_nothing(ca):
+    sink = Sink()
+    inp = opened(sink)
+    ca.notify(SYSTEM, mic._DEFAULT_INPUT)
+    ca.deliver()
+    wait_for(lambda: sink.chunks)
+    assert sink.lost == 0 and ca.running
+    inp.close()
+
+
+def test_on_lost_can_close_the_input(ca):
+    lost = []
+    inp = EngineInput()
+    inp.open(lambda *a: None, lambda: (inp.close(), lost.append(1)))  # what the recorder does
+    change_default(ca)
+    wait_for(lambda: lost)
+    assert ca.let_go
+
+
+def test_a_listener_from_an_earlier_recording_does_nothing(ca):
+    sink = Sink()
+    inp = opened(sink)
+    _, _, callback, client = ca.listeners[0]
+    inp.close()
+    inp.open(sink.chunk, sink.on_lost)
+    ca.default = HEADSET
+    assert callback(SYSTEM, 1, None, client) == 0
+    settle(inp)
+    assert sink.lost == 0 and ca.running
+    inp.close()
+
+
+# -- a microphone that starts but gives no sound ----------------------------------------------------
+
+def test_a_silent_start_is_opened_again_and_reads_the_device_again(ca, caplog):
+    sink = Sink()
+    with caplog.at_level("INFO", logger="lyssna.mac.mic"):
+        inp = opened(sink)
+        ca.default = HEADSET  # changed without a notice
+        ca.fire()  # no buffer from the first start
+    assert "no sound from the microphone after 0.6 s; starting it again (restart 1)" in caplog.text
+    assert [device for device, _, _ in ca.opened] == [BUILT_IN, HEADSET]
+    assert len(ca.running) == 1 and len(ca.procs) == 1
+    ca.deliver(to=0)  # a late cycle of the start that was replaced
+    ca.deliver()
+    wait_for(lambda: sink.chunks)
+    settle(inp)
+    assert sink.rates == [24000.0] and sink.lost == 0
+    ca.fire()  # the second start's watchdog: it gave sound, so nothing happens
+    assert len(ca.opened) == 2
+    inp.close()
+
+
+def test_silence_after_the_restarts_ends_the_recording_once(ca, caplog):
+    sink = Sink()
+    opened(sink)
+    for _ in range(mic.RESTARTS):
+        ca.fire()
         assert sink.lost == 0
-        world.fire()  # the last restart gave no sound either
+    ca.fire()  # the last restart gave no sound either
     assert sink.lost == 1
-    assert len(world.engines) == 3
-    assert inp._sink is None and inp._engine is None
-    assert world.timers == []
+    assert len(ca.opened) == 1 + mic.RESTARTS
+    assert ca.let_go and ca.timers == []
     assert "no sound from the microphone after 2 restarts" in caplog.text
 
 
-def test_a_restart_that_does_not_start_ends_the_recording(world):
+def test_a_restart_that_does_not_start_ends_the_recording(ca):
     sink = Sink()
-    inp = EngineInput()
-    inp.open(sink.chunk, sink.on_lost)
-    world.start_results = [False]
-    world.fire()
+    opened(sink)
+    ca.start_results = [-1]
+    ca.fire()
     assert sink.lost == 1
-    assert inp._sink is None and inp._engine is None and world.timers == []
+    assert ca.let_go and ca.timers == []
 
 
-def test_close_before_the_watchdog_means_no_restart(world):
+def test_a_watchdog_from_an_earlier_recording_does_nothing(ca):
     sink = Sink()
-    inp = EngineInput()
-    inp.open(sink.chunk, sink.on_lost)
-    pending = list(world.timers)
+    inp = opened(sink)
+    old = ca.timers[0]
     inp.close()
-    assert all(t.cancelled for t in pending)
-    for t in pending:
-        t.fn()  # even a timer that fired just as close() ran does nothing
-    assert len(world.engines) == 1 and sink.lost == 0
-
-
-def test_a_watchdog_from_an_earlier_recording_does_nothing(world):
-    sink = Sink()
-    inp = EngineInput()
-    inp.open(sink.chunk, sink.on_lost)
-    old = world.timers[0]
-    world.engines[0].deliver()
-    inp.close()
+    old.fn()  # fired just as close() ran
+    assert len(ca.opened) == 1
     inp.open(sink.chunk, sink.on_lost)
     old.fn()
-    assert len(world.engines) == 1 and sink.lost == 0
-
-
-def test_close_after_no_sound_forgets_the_engine(world):
-    inp = EngineInput()
-    inp.open(noop, noop)
+    assert len(ca.opened) == 2 and sink.lost == 0
     inp.close()
-    assert inp._engine is None
-    inp.open(noop, noop)
-    assert len(world.engines) == 2
 
 
-def test_close_after_sound_keeps_and_prepares_the_engine(world):
-    inp = EngineInput()
-    inp.open(noop, noop)
-    world.engines[0].deliver()
-    prepares = world.engines[0].prepares
-    inp.close()
-    assert inp._engine is world.engines[0]
-    assert world.engines[0].stops == 1 and world.engines[0].prepares == prepares + 1
-
-
-def test_the_real_watchdog_timer_fires_on_its_own(world, monkeypatch):
+def test_the_real_watchdog_timer_fires_on_its_own(ca, monkeypatch):
     monkeypatch.setattr(mic, "_watchdog", REAL_WATCHDOG)
     monkeypatch.setattr(mic, "FIRST_BUFFER_SECONDS", 0.01)
-    inp = EngineInput()
-    inp.open(noop, noop)
-    deadline = time.monotonic() + 1
-    while len(world.engines) < 2 and time.monotonic() < deadline:
-        time.sleep(0.005)
-    inp.close()
-    assert len(world.engines) == 2
+    sink = Sink()
+    opened(sink)
+    wait_for(lambda: sink.lost == 1)
+    assert len(ca.opened) == 1 + mic.RESTARTS and ca.let_go
